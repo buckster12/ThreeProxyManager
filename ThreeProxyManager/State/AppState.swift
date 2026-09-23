@@ -377,10 +377,17 @@ final class AppState {
 
     // MARK: - Browser
 
-    /// The service Brave would be pointed at, or nil when there is nothing usable.
+    /// The service Brave is pointed at, or nil when there is nothing usable.
+    ///
+    /// It must be the service the upstreams belong to, not merely the first SOCKS in the
+    /// profile. The starter profile ships an HTTP proxy *and* a SOCKS, the upstream lands
+    /// on whichever one is selected, and picking the browser's target independently sent
+    /// Brave to the other one — which, having no `parent`, renders as `deny *` and loads
+    /// nothing, while the upstream list stayed green because its probe goes straight to
+    /// the proxy and never touches 3proxy.
     var braveLaunchTarget: ProxyService? {
         guard Browser.brave.installedURL != nil, let profile = selectedProfile else { return nil }
-        return BrowserLauncher.preferredService(in: profile)
+        return BrowserLauncher.launchService(in: profile, owner: upstreamTargetService)
     }
 
     var braveHelp: String {
@@ -388,13 +395,23 @@ final class AppState {
         guard let service = braveLaunchTarget else {
             return "Нет включённого HTTP- или SOCKS-сервиса для браузера."
         }
+        guard service.activeParent != nil else {
+            return "У сервиса «\(service.displayName)» нет апстрима — наружу ничего не пойдёт."
+        }
         return "Запустить Brave через \(service.displayName) (\(service.listenDescription)) в отдельном профиле."
     }
 
     func launchBrowser(_ browser: Browser = .brave) async {
-        guard let profile = selectedProfile else { return }
-        guard let service = BrowserLauncher.preferredService(in: profile) else {
+        guard let service = braveLaunchTarget else {
             notice = Notice(kind: .failure, text: BrowserLaunchError.noUsableService.localizedDescription)
+            return
+        }
+        // Without a parent the service renders as `deny *`, so the browser would open onto a
+        // proxy that refuses everything. Saying so beats a window that silently loads nothing.
+        guard service.activeParent != nil else {
+            notice = Notice(kind: .failure,
+                            text: "У сервиса «\(service.displayName)» нет апстрима: конфиг для него — только deny *, "
+                                + "и браузер ничего не загрузит. Добавьте SOCKS на вкладке «Parent SOCKS».")
             return
         }
         do {

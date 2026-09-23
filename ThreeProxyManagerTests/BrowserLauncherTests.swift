@@ -29,6 +29,45 @@ struct BrowserLauncherTests {
         #expect(BrowserLauncher.preferredService(in: profile) == nil)
     }
 
+    /// Регрессия: апстрим ложился на первый сервис стартового профиля (HTTP 3128), а браузер
+    /// уходил на второй (SOCKS 1080) — у того нет parent, значит `deny *`, и в окне пусто,
+    /// хотя проверка апстрима зелёная: она ходит к прокси напрямую, мимо 3proxy.
+    @Test("Браузер идёт через сервис, которому принадлежат апстримы")
+    func followsUpstreamOwner() {
+        var profile = makeProfile(kinds: [.proxy, .socks])
+        profile.services[0].parents = [ParentProxy(host: "10.0.0.1", port: 1080)]
+        let owner = profile.services[0]
+
+        let chosen = BrowserLauncher.launchService(in: profile, owner: owner)
+        #expect(chosen?.id == owner.id)
+        // Без учёта владельца сработал бы именно этот выбор — и браузер ничего бы не загрузил.
+        #expect(BrowserLauncher.preferredService(in: profile)?.kind == .socks)
+    }
+
+    @Test("Без владельца выбор прежний")
+    func fallsBackWhenNoOwner() {
+        let profile = makeProfile(kinds: [.proxy, .socks])
+        #expect(BrowserLauncher.launchService(in: profile, owner: nil)?.kind == .socks)
+    }
+
+    @Test("Владелец, непригодный для браузера, игнорируется")
+    func ignoresUnusableOwner() {
+        var profile = makeProfile(kinds: [.proxy, .socks, .tcppm])
+        profile.services[2].parents = [ParentProxy(host: "10.0.0.1", port: 1080)]
+        let owner = profile.services[2]
+
+        #expect(BrowserLauncher.launchService(in: profile, owner: owner)?.kind == .socks)
+    }
+
+    @Test("Выключенный владелец игнорируется")
+    func ignoresDisabledOwner() {
+        var profile = makeProfile(kinds: [.proxy, .socks])
+        profile.services[0].isEnabled = false
+        let owner = profile.services[0]
+
+        #expect(BrowserLauncher.launchService(in: profile, owner: owner)?.kind == .socks)
+    }
+
     @Test("Адрес прокси собирается по типу сервиса")
     func buildsProxyServerValue() {
         var socks = ProxyService.makeDefault(kind: .socks)

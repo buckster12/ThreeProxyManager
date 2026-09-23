@@ -18,6 +18,28 @@ struct BasicModeTests {
         #expect(expert == [.services, .access, .global, .config])
     }
 
+    /// Второй сервис никогда не получает апстрим, а значит рендерится как `deny *` —
+    /// прокси, который выглядит настроенным и отказывает во всём. Ровно на этом браузер
+    /// и ломался: апстрим лёг на HTTP 3128, а Brave ушёл на SOCKS 1080.
+    @Test("Стартовый профиль — ровно один сервис, и это HTTP")
+    func стартовыйПрофильОдинСервис() {
+        let profile = ProxyProfile.starter()
+        #expect(profile.services.count == 1)
+        #expect(profile.services[0].kind == .proxy)
+        // Chromium не умеет логин/пароль для SOCKS5 и резолвит имена мимо него сам.
+        #expect(BrowserLauncher.launchService(in: profile, owner: profile.services[0])?.kind == .proxy)
+    }
+
+    @Test("Лишние сервисы убираются одним действием")
+    func оставитьОдинСервис() {
+        var profile = ProxyProfile.starter()
+        profile.services.append(ProxyService.makeDefault(kind: .socks))
+        profile.keepOnlyService(at: 0)
+
+        #expect(profile.services.count == 1)
+        #expect(profile.services[0].kind == .proxy)
+    }
+
     @Test("Включение пароля переводит и метод, и правило на пользователя")
     func парольВключается() {
         var profile = ProxyProfile.starter()

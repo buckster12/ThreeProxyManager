@@ -10,7 +10,7 @@ private let renderer = ConfigRenderer(paths: paths)
 struct ConfigRenderingTests {
     @Test("Каждый сервис получает свой блок с flush и auth")
     func servicesGetOwnBlocks() {
-        let profile = ProxyProfile.starter()
+        let profile = twoServiceProfile()
         let config = renderer.render(profile)
         let lines = config.split(separator: "\n").map(String.init)
 
@@ -25,7 +25,7 @@ struct ConfigRenderingTests {
 
     @Test("Отключённые сервисы не попадают в конфиг")
     func disabledServicesAreSkipped() {
-        var profile = ProxyProfile.starter()
+        var profile = twoServiceProfile()
         profile.services[1].isEnabled = false
         let config = renderer.render(profile)
         #expect(config.contains("proxy -p3128"))
@@ -105,7 +105,7 @@ struct ConfigRenderingTests {
 struct ConfigParsingTests {
     @Test("Свой же вывод читается обратно без потерь")
     func roundTripsOwnOutput() {
-        var original = ProxyProfile.starter()
+        var original = twoServiceProfile()
         original.users = [ProxyUser(username: "alice", kind: .plain, secret: "pw")]
         original.services[0].authMethods = [.strong]
         original.services[0].rules = [AccessRule(action: .allow, users: "alice", ports: "80,443")]
@@ -329,7 +329,7 @@ struct ActiveUpstreamTests {
     /// поэтому в конфиг обязан попасть ровно один, и именно выбранный.
     @Test("В конфиг попадает ровно один parent — выбранный")
     func rendersOnlyTheActiveUpstream() {
-        var profile = ProxyProfile.starter()
+        var profile = twoServiceProfile()
         let first = upstream("10.9.0.1")
         let second = upstream("10.9.0.2")
         let third = upstream("10.9.0.3")

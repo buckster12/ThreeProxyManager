@@ -69,23 +69,35 @@ struct ProxyProfile: Codable, Identifiable, Hashable, Sendable {
         }
     }
 
-    /// A ready-to-run profile: one local HTTP proxy, one SOCKS5, no authentication.
+    /// Keeps one service and drops the rest — the way out of a profile that carries more
+    /// proxies than the single supported scenario needs.
+    mutating func keepOnlyService(at index: Int) {
+        guard services.indices.contains(index) else { return }
+        services = [services[index]]
+    }
+
+    /// A ready-to-run profile: one local HTTP proxy, no authentication.
+    ///
+    /// HTTP rather than SOCKS, because the browser is the only client this app aims at and
+    /// Chromium handles an HTTP proxy better on both counts that matter: it can prompt for
+    /// a password (it cannot for SOCKS5 at all), and it hands the host name to the proxy in
+    /// `CONNECT` instead of resolving it locally, so no `--host-resolver-rules` workaround
+    /// stands between the user and a page that loads. What goes out is a SOCKS5 `parent`
+    /// either way.
+    ///
+    /// Exactly one service, because a second one never receives the upstream and therefore
+    /// renders as `deny *` — a proxy that looks configured and refuses everything.
     static func starter() -> ProxyProfile {
         var profile = ProxyProfile()
         profile.name = "Локальный прокси"
-        profile.notes = "HTTP на 3128 и SOCKS5 на 1080, доступ только с этой машины."
+        profile.notes = "HTTP на 3128, доступ только с этой машины, наружу — через апстрим."
 
         var http = ProxyService.makeDefault(kind: .proxy)
         http.name = "HTTP 3128"
         http.authMethods = [.iponly]
         http.rules = [AccessRule(action: .allow, sources: "127.0.0.1")]
 
-        var socks = ProxyService.makeDefault(kind: .socks)
-        socks.name = "SOCKS5 1080"
-        socks.authMethods = [.iponly]
-        socks.rules = [AccessRule(action: .allow, sources: "127.0.0.1")]
-
-        profile.services = [http, socks]
+        profile.services = [http]
         return profile
     }
 }

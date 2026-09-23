@@ -21,7 +21,7 @@ struct ValidationTests {
 
     @Test("Одинаковый адрес и порт у двух сервисов — ошибка")
     func duplicateListenerIsError() {
-        var profile = ProxyProfile.starter()
+        var profile = twoServiceProfile()
         profile.services[1].port = profile.services[0].port
         profile.services[1].bindAddress = profile.services[0].bindAddress
         let issues = validator.validate(profile, binaryPath: "/bin/3proxy")

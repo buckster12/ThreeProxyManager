@@ -62,6 +62,18 @@ struct BrowserLauncher: Sendable {
         return usable.first { $0.kind == .socks } ?? usable.first
     }
 
+    /// The service the browser should actually be launched through.
+    ///
+    /// `owner` is the service the upstream list belongs to. It wins whenever a browser can
+    /// use it at all: a profile can hold several proxies, only one of them carries the
+    /// `parent`, and every other one renders as `deny *`. Choosing independently of the
+    /// upstreams is how a browser ends up pointed at a proxy that refuses everything while
+    /// the upstream next to it reports itself alive.
+    static func launchService(in profile: ProxyProfile, owner: ProxyService?) -> ProxyService? {
+        if let owner, owner.isEnabled, proxyServer(for: owner) != nil { return owner }
+        return preferredService(in: profile)
+    }
+
     /// `--proxy-server` value, e.g. `socks5://127.0.0.1:1080`.
     static func proxyServer(for service: ProxyService) -> String? {
         let host = service.bindAddress.trimmed.isEmpty ? "127.0.0.1" : service.bindAddress.trimmed

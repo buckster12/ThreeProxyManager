@@ -26,11 +26,8 @@ struct UpstreamsView: View {
             if !state.preferences.isExpertMode, let index = serviceIndex {
                 VStack(alignment: .leading, spacing: 6) {
                     LocalProxyCard(profile: $profile, serviceIndex: index)
-                    if profile.enabledServices.count > 1 {
-                        Text("В профиле включено сервисов: \(profile.enabledServices.count). Здесь настраивается только «\(profile.services[index].displayName)» — остальные видны в экспертном режиме.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if profile.services.count > 1 {
+                        extraServicesWarning(keeping: index)
                     }
                 }
                 .padding(12)
@@ -50,6 +47,29 @@ struct UpstreamsView: View {
         .sheet(isPresented: $showingAdd) {
             AddUpstreamView(state: state)
         }
+    }
+
+    /// A profile carrying more than one service is the shape that silently breaks the
+    /// browser: the upstream lands on one of them and every other renders as `deny *`.
+    /// Normal mode hides the service list, so the way out has to be offered right here.
+    private func extraServicesWarning(keeping index: Int) -> some View {
+        let kept = profile.services[index].displayName
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("В профиле \(profile.services.count) сервиса. Апстримы и браузер работают только с «\(kept)» — остальные всё запрещают, потому что апстрима у них нет.")
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Оставить только «\(kept)»") {
+                    profile.keepOnlyService(at: index)
+                    state.selectedServiceID = profile.services.first?.id
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(10)
+        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private var toolbar: some View {
