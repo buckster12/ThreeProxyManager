@@ -137,7 +137,7 @@ final class AppState {
     }
 
     var configURL: URL? { selectedProfile.map { paths.configFile(for: $0) } }
-    var logURL: URL? { selectedProfile.map { paths.logFile(for: $0) } }
+    var logURL: URL? { selectedProfile.map { paths.currentLogFile(for: $0) } }
     var launchdLogURL: URL? { selectedProfile.map { paths.stdoutFile(for: $0) } }
 
     // MARK: - Loading and saving

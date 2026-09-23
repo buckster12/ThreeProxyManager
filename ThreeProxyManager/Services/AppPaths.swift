@@ -84,6 +84,29 @@ struct AppPaths: Sendable {
         logsDirectory.appending(path: "\(profile.slug).log")
     }
 
+    /// The file 3proxy is actually writing to.
+    ///
+    /// With rotation on (`log <file> D`) 3proxy appends the period to the name —
+    /// `proxy.log` becomes `proxy.log.2026.09.23` — so watching the bare name shows an empty
+    /// pane forever. Picks the newest file that starts with the configured name.
+    func currentLogFile(for profile: ProxyProfile) -> URL {
+        let base = logFile(for: profile)
+        let name = base.lastPathComponent
+        let manager = FileManager.default
+        let entries = (try? manager.contentsOfDirectory(atPath: logsDirectory.path(percentEncoded: false))) ?? []
+        let candidates = entries.filter { $0 == name || $0.hasPrefix(name + ".") }
+        guard !candidates.isEmpty else { return base }
+
+        let newest = candidates
+            .map { logsDirectory.appending(path: $0) }
+            .max { left, right in
+                let leftDate = (try? left.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let rightDate = (try? right.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return leftDate < rightDate
+            }
+        return newest ?? base
+    }
+
     func pidFile(for profile: ProxyProfile) -> URL {
         runDirectory.appending(path: "\(profile.slug).pid")
     }
