@@ -1,0 +1,242 @@
+import Foundation
+import Observation
+
+enum DaemonError: LocalizedError {
+    case binaryNotFound
+    case launchctlFailed(String)
+    case processFailed(String)
+    case configInvalid([ValidationIssue])
+
+    var errorDescription: String? {
+        switch self {
+        case .binaryNotFound:
+            "Не найден исполняемый файл 3proxy."
+        case .launchctlFailed(let details):
+            "launchctl вернул ошибку — \(details)"
+        case .processFailed(let details):
+            "3proxy не запустился — \(details)"
+        case .configInvalid(let issues):
+            "Конфиг не прошёл проверку:\n" + issues.errors.map { "• " + $0.message }.joined(separator: "\n")
+        }
+    }
+}
+
+/// How the daemon is supervised.
+enum RunMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// launchd owns the process: survives logout/login and can restart on crash.
+    case launchAgent
+    /// The app owns the process: dies with the app, but needs nothing installed.
+    case foreground
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .launchAgent: "LaunchAgent (launchd)"
+        case .foreground: "Дочерний процесс приложения"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .launchAgent:
+            "Ставит ~/Library/LaunchAgents/<label>.plist. Прокси живёт после закрытия приложения и поднимается при входе в систему."
+        case .foreground:
+            "3proxy запускается как дочерний процесс и останавливается вместе с приложением. Ничего в системе не прописывается."
+        }
+    }
+}
+
+/// Live state of one profile's daemon.
+struct DaemonStatus: Equatable, Sendable {
+    enum Phase: Equatable, Sendable {
+        case stopped
+        case starting
+        case running
+        case failed(String)
+    }
+
+    var phase: Phase = .stopped
+    var pid: Int32?
+    var lastExitStatus: Int32?
+    var agentInstalled = false
+    /// Ports from the profile that answered a TCP connect.
+    var listeningPorts: [Int] = []
+    var checkedAt: Date?
+
+    var isRunning: Bool { phase == .running }
+
+    var summary: String {
+        switch phase {
+        case .stopped: "Остановлен"
+        case .starting: "Запускается…"
+        case .running: pid.map { "Работает (pid \($0))" } ?? "Работает"
+        case .failed(let reason): "Ошибка: \(reason)"
+        }
+    }
+}
+
+/// Starts, stops and watches 3proxy for the selected profile.
+@MainActor
+@Observable
+final class DaemonController {
+    private(set) var status = DaemonStatus()
+    var runMode: RunMode = .launchAgent
+
+    private let paths: AppPaths
+    private let agents: LaunchAgentManager
+    private var childProcess: Process?
+    private var childProfileID: UUID?
+
+    init(paths: AppPaths = .shared) {
+        self.paths = paths
+        self.agents = LaunchAgentManager(paths: paths)
+    }
+
+    // MARK: - Lifecycle
+
+    func start(profile: ProxyProfile, binaryPath: String, preferences: Preferences) async throws {
+        status.phase = .starting
+        do {
+            switch runMode {
+            case .launchAgent:
+                try await agents.install(profile: profile, binaryPath: binaryPath, preferences: preferences)
+                try await agents.kickstart(profile: profile, restart: true)
+            case .foreground:
+                try startChild(profile: profile, binaryPath: binaryPath)
+            }
+        } catch {
+            status.phase = .failed(error.localizedDescription)
+            throw error
+        }
+        // Give 3proxy a moment to bind before the first status read.
+        try? await Task.sleep(for: .milliseconds(400))
+        await refresh(profile: profile)
+        if case .failed(let reason) = status.phase {
+            throw DaemonError.processFailed(reason)
+        }
+    }
+
+    func stop(profile: ProxyProfile) async throws {
+        switch runMode {
+        case .launchAgent:
+            try await agents.stop(profile: profile)
+        case .foreground:
+            stopChild()
+        }
+        try? await Task.sleep(for: .milliseconds(250))
+        await refresh(profile: profile)
+    }
+
+    func restart(profile: ProxyProfile, binaryPath: String, preferences: Preferences) async throws {
+        if runMode == .foreground { stopChild() }
+        try await start(profile: profile, binaryPath: binaryPath, preferences: preferences)
+    }
+
+    /// Removes the LaunchAgent so nothing is left behind when a profile is deleted.
+    func forget(profile: ProxyProfile) async {
+        if childProfileID == profile.id { stopChild() }
+        await agents.uninstall(profile: profile)
+    }
+
+    // MARK: - Status
+
+    func refresh(profile: ProxyProfile) async {
+        var next = DaemonStatus()
+        next.checkedAt = Date()
+        next.agentInstalled = FileManager.default.fileExists(
+            atPath: paths.launchAgentPlist(for: profile).path
+        )
+
+        switch runMode {
+        case .launchAgent:
+            switch await agents.state(of: profile) {
+            case .notInstalled:
+                next.phase = .stopped
+            case .installedNotLoaded:
+                next.phase = .stopped
+            case .loaded(let pid, let lastExit):
+                next.pid = pid
+                next.lastExitStatus = lastExit
+                if let pid, pid > 0 {
+                    next.phase = .running
+                } else if let lastExit, lastExit != 0 {
+                    next.phase = .failed("код выхода \(lastExit)")
+                } else {
+                    next.phase = .stopped
+                }
+            }
+        case .foreground:
+            if let process = childProcess, process.isRunning, childProfileID == profile.id {
+                next.phase = .running
+                next.pid = process.processIdentifier
+            } else if let process = childProcess, childProfileID == profile.id {
+                let code = process.terminationStatus
+                next.lastExitStatus = code
+                next.phase = code == 0 ? .stopped : .failed("код выхода \(code)")
+            } else {
+                next.phase = .stopped
+            }
+        }
+
+        if next.phase == .running {
+            var listening: [Int] = []
+            for service in profile.enabledServices {
+                if await PortProbe.isListening(host: service.bindAddress, port: service.port) {
+                    listening.append(service.port)
+                }
+            }
+            next.listeningPorts = listening
+            if listening.isEmpty, !profile.enabledServices.isEmpty {
+                next.phase = .failed("процесс жив, но ни один порт не слушается — смотрите лог")
+            }
+        }
+        status = next
+    }
+
+    // MARK: - Child process mode
+
+    private func startChild(profile: ProxyProfile, binaryPath: String) throws {
+        stopChild()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: binaryPath)
+        process.arguments = [paths.configFile(for: profile).path(percentEncoded: false)]
+        process.currentDirectoryURL = paths.root
+        let logURL = paths.stdoutFile(for: profile)
+        if !FileManager.default.fileExists(atPath: logURL.path) {
+            FileManager.default.createFile(atPath: logURL.path, contents: Data())
+        }
+        if let handle = try? FileHandle(forWritingTo: logURL) {
+            handle.seekToEndOfFile()
+            process.standardOutput = handle
+            process.standardError = handle
+        }
+        process.terminationHandler = { _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.childProfileID == profile.id else { return }
+                if self.status.phase == .running || self.status.phase == .starting {
+                    self.status.phase = .stopped
+                }
+            }
+        }
+        do {
+            try process.run()
+        } catch {
+            throw DaemonError.processFailed(error.localizedDescription)
+        }
+        childProcess = process
+        childProfileID = profile.id
+    }
+
+    private func stopChild() {
+        guard let process = childProcess else { return }
+        if process.isRunning {
+            process.terminate()
+            let deadline = Date().addingTimeInterval(2)
+            while process.isRunning, Date() < deadline { usleep(50_000) }
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
+        childProcess = nil
+        childProfileID = nil
+    }
+}

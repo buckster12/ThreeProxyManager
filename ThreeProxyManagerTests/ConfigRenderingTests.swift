@@ -1,0 +1,218 @@
+import Foundation
+import Testing
+
+@testable import ThreeProxyManager
+
+private let paths = ConfigRenderer.Paths(logFile: "/tmp/tpm/test.log", pidFile: "/tmp/tpm/test.pid")
+private let renderer = ConfigRenderer(paths: paths)
+
+@Suite("Рендеринг конфига")
+struct ConfigRenderingTests {
+    @Test("Каждый сервис получает свой блок с flush и auth")
+    func servicesGetOwnBlocks() {
+        let profile = ProxyProfile.starter()
+        let config = renderer.render(profile)
+        let lines = config.split(separator: "\n").map(String.init)
+
+        #expect(lines.filter { $0 == "flush" }.count == 2)
+        #expect(lines.contains { $0.hasPrefix("proxy -p3128") })
+        #expect(lines.contains { $0.hasPrefix("socks -p1080") })
+        // `auth` must precede the service directive it belongs to.
+        let authIndex = lines.firstIndex { $0.hasPrefix("auth") }
+        let serviceIndex = lines.firstIndex { $0.hasPrefix("proxy ") }
+        #expect(authIndex != nil && serviceIndex != nil && authIndex! < serviceIndex!)
+    }
+
+    @Test("Отключённые сервисы не попадают в конфиг")
+    func disabledServicesAreSkipped() {
+        var profile = ProxyProfile.starter()
+        profile.services[1].isEnabled = false
+        let config = renderer.render(profile)
+        #expect(config.contains("proxy -p3128"))
+        #expect(!config.contains("socks -p1080"))
+    }
+
+    @Test("Путь лога и pid подставляются из AppPaths, когда профиль их не задаёт")
+    func managedPathsAreUsed() {
+        let profile = ProxyProfile.starter()
+        let config = renderer.render(profile)
+        #expect(config.contains("log /tmp/tpm/test.log D"))
+        #expect(config.contains("pidfile /tmp/tpm/test.pid"))
+        #expect(config.contains("rotate 7"))
+    }
+
+    @Test("Хвостовые звёздочки в ACL отбрасываются")
+    func trailingWildcardsAreTrimmed() {
+        let rule = AccessRule(action: .allow, users: "bob", sources: "10.0.0.0/8")
+        #expect(ConfigRenderer.ruleLines(rule).last == "allow bob 10.0.0.0/8")
+
+        let portRule = AccessRule(action: .deny, ports: "25")
+        #expect(ConfigRenderer.ruleLines(portRule).last == "deny * * * 25")
+    }
+
+    @Test("Порт-маппер пишет позиционные аргументы")
+    func portMapperUsesPositionalArguments() {
+        var service = ProxyService.makeDefault(kind: .tcppm)
+        service.port = 9000
+        service.bindAddress = "127.0.0.1"
+        service.targetHost = "db.internal"
+        service.targetPort = 5432
+        #expect(ConfigRenderer.serviceLine(service) == "tcppm -i127.0.0.1 9000 db.internal 5432")
+    }
+
+    @Test("Флаги -a и -n только у HTTP-прокси")
+    func anonymityFlagsAreHTTPOnly() {
+        var http = ProxyService.makeDefault(kind: .proxy)
+        http.isAnonymous = true
+        http.disableNTLM = true
+        http.bindAddress = ""
+        #expect(ConfigRenderer.serviceLine(http) == "proxy -p3128 -a -n")
+
+        var socks = ProxyService.makeDefault(kind: .socks)
+        socks.isAnonymous = true
+        socks.bindAddress = ""
+        #expect(ConfigRenderer.serviceLine(socks) == "socks -p1080")
+    }
+
+    @Test("parent без логина пишется пятью полями")
+    func parentLineOmitsEmptyCredentials() {
+        var parent = ParentProxy()
+        parent.host = "10.1.1.1"
+        parent.port = 8080
+        #expect(ConfigRenderer.parentLine(parent) == "parent 1000 http 10.1.1.1 8080")
+
+        parent.username = "bob"
+        parent.password = "s3cret"
+        #expect(ConfigRenderer.parentLine(parent) == "parent 1000 http 10.1.1.1 8080 bob s3cret")
+    }
+
+    @Test("Пользователи рендерятся одной строкой users")
+    func usersAreRenderedOnOneLine() {
+        var profile = ProxyProfile.starter()
+        profile.users = [
+            ProxyUser(username: "alice", kind: .plain, secret: "pw1"),
+            ProxyUser(username: "bob", kind: .crypt, secret: "$1$hash"),
+            ProxyUser(username: "carol", kind: .system),
+            ProxyUser(username: "dave", isEnabled: false),
+        ]
+        let config = renderer.render(profile)
+        #expect(config.contains("users alice:CL:pw1 bob:CR:$1$hash carol"))
+        #expect(!config.contains("dave"))
+    }
+}
+
+@Suite("Разбор конфига")
+struct ConfigParsingTests {
+    @Test("Свой же вывод читается обратно без потерь")
+    func roundTripsOwnOutput() {
+        var original = ProxyProfile.starter()
+        original.users = [ProxyUser(username: "alice", kind: .plain, secret: "pw")]
+        original.services[0].authMethods = [.strong]
+        original.services[0].rules = [AccessRule(action: .allow, users: "alice", ports: "80,443")]
+
+        let text = renderer.render(original)
+        let parsed = ConfigParser().parse(text).profile
+
+        #expect(parsed.services.count == 2)
+        #expect(parsed.services[0].kind == .proxy)
+        #expect(parsed.services[0].port == 3128)
+        #expect(parsed.services[0].bindAddress == "127.0.0.1")
+        #expect(parsed.services[0].authMethods == [.strong])
+        #expect(parsed.services[0].rules.first?.users == "alice")
+        #expect(parsed.services[0].rules.first?.ports == "80,443")
+        #expect(parsed.users.first?.username == "alice")
+        #expect(parsed.users.first?.kind == .plain)
+        #expect(parsed.global.nameservers == ["1.1.1.1", "8.8.8.8"])
+        #expect(parsed.global.logRotation == .daily)
+        #expect(parsed.global.logPath == "/tmp/tpm/test.log")
+    }
+
+    @Test("Читается конфиг, написанный человеком")
+    func parsesHandWrittenConfig() {
+        let text = """
+        # my proxy
+        daemon
+        maxconn 300
+        nserver 9.9.9.9
+        nscache 32768
+        log /var/log/3proxy.log D
+        rotate 3
+        users admin:CL:secret operator:CR:$1$abc
+
+        auth strong
+        allow admin * * 80,443 HTTP,HTTPS
+        deny *
+        parent 1000 socks5 10.0.0.5 1080 up user
+        maxconn 50
+        proxy -p8080 -i0.0.0.0 -a
+
+        flush
+        auth iponly
+        allow * 192.168.0.0/16
+        socks -p1081
+        tcppm -i127.0.0.1 2525 mail.example.com 25
+        """
+
+        let result = ConfigParser().parse(text)
+        let profile = result.profile
+
+        #expect(profile.global.runInBackground)
+        #expect(profile.global.maxConnections == 300)
+        #expect(profile.global.nameservers == ["9.9.9.9"])
+        #expect(profile.global.dnsCacheRecords == 32768)
+        #expect(profile.global.logDestination == .file)
+        #expect(profile.global.logPath == "/var/log/3proxy.log")
+        #expect(profile.global.rotateCount == 3)
+        #expect(profile.users.count == 2)
+        #expect(profile.users[1].kind == .crypt)
+
+        #expect(profile.services.count == 3)
+
+        let http = profile.services[0]
+        #expect(http.kind == .proxy)
+        #expect(http.port == 8080)
+        #expect(http.bindAddress == "0.0.0.0")
+        #expect(http.isAnonymous)
+        #expect(http.authMethods == [.strong])
+        #expect(http.rules.count == 2)
+        #expect(http.maxConnections == 50)
+        #expect(http.parents.first?.kind == .socks5)
+        #expect(http.parents.first?.username == "up")
+
+        let socks = profile.services[1]
+        #expect(socks.kind == .socks)
+        #expect(socks.port == 1081)
+        #expect(socks.authMethods == [.iponly])
+        #expect(socks.rules.first?.sources == "192.168.0.0/16")
+
+        let mapper = profile.services[2]
+        #expect(mapper.kind == .tcppm)
+        #expect(mapper.port == 2525)
+        #expect(mapper.targetHost == "mail.example.com")
+        #expect(mapper.targetPort == 25)
+        // 3proxy keeps auth and the ACL list in effect until the next flush, so the
+        // mapper inherits both from the SOCKS block above it.
+        #expect(mapper.authMethods == [.iponly])
+        #expect(mapper.rules.first?.sources == "192.168.0.0/16")
+    }
+
+    @Test("Неизвестные директивы сохраняются, а не теряются")
+    func unknownDirectivesArePreserved() {
+        let text = """
+        setgid 65534
+        internal 127.0.0.1
+        auth none
+        proxy -p3128
+        """
+        let profile = ConfigParser().parse(text).profile
+        #expect(profile.global.extraDirectives.contains("setgid 65534"))
+        #expect(profile.global.extraDirectives.contains("internal 127.0.0.1"))
+    }
+
+    @Test("Кавычки и комментарии учитываются при разборе строки")
+    func tokenizerHandlesQuotesAndComments() {
+        #expect(ConfigParser.tokenize("log \"/тест/с пробелом.log\" D") == ["log", "/тест/с пробелом.log", "D"])
+        #expect(ConfigParser.tokenize("proxy -p3128 # слушаем локально") == ["proxy", "-p3128"])
+        #expect(ConfigParser.tokenize("   ").isEmpty)
+    }
+}

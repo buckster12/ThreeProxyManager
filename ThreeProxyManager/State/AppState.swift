@@ -1,0 +1,437 @@
+import Foundation
+import Observation
+
+/// Single source of truth for the UI: profiles, preferences, daemon state and the
+/// side effects that tie them together (write config → install agent → restart).
+@MainActor
+@Observable
+final class AppState {
+    enum Tab: String, CaseIterable, Identifiable {
+        case services
+        case users
+        case access
+        case global
+        case config
+        case log
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .services: "Сервисы"
+            case .users: "Пользователи"
+            case .access: "Доступ"
+            case .global: "Общие"
+            case .config: "Конфиг"
+            case .log: "Лог"
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .services: "server.rack"
+            case .users: "person.2"
+            case .access: "lock.shield"
+            case .global: "gearshape"
+            case .config: "doc.plaintext"
+            case .log: "list.bullet.rectangle"
+            }
+        }
+    }
+
+    /// A transient message shown in the banner under the toolbar.
+    struct Notice: Identifiable, Equatable {
+        enum Kind: Equatable {
+            case info
+            case success
+            case failure
+        }
+
+        let id = UUID()
+        var kind: Kind
+        var text: String
+    }
+
+    // MARK: - Stored state
+
+    var profiles: [ProxyProfile] = []
+    var selectedProfileID: UUID?
+    var selectedServiceID: UUID?
+    var selectedTab: Tab = .services
+    var preferences = Preferences()
+    var notice: Notice?
+
+    let controller: DaemonController
+    let tailer = LogTailer()
+    let paths: AppPaths
+    private let store: ProfileStore
+    private let validator = ConfigValidator()
+    private var saveTask: Task<Void, Never>?
+    private var pollTask: Task<Void, Never>?
+
+    var resolvedBinaryPath: String?
+    var binaryVersion: String?
+
+    init(paths: AppPaths = .shared) {
+        self.paths = paths
+        self.store = ProfileStore(paths: paths)
+        self.controller = DaemonController(paths: paths)
+        load()
+    }
+
+    // MARK: - Derived
+
+    var selectedProfile: ProxyProfile? {
+        guard let selectedProfileID else { return nil }
+        return profiles.first { $0.id == selectedProfileID }
+    }
+
+    /// Binding-friendly access to the selected profile. Writes go straight back into the
+    /// array and schedule a debounced save.
+    var selectedProfileBinding: ProxyProfile {
+        get { selectedProfile ?? ProxyProfile() }
+        set { update(newValue) }
+    }
+
+    var selectedService: ProxyService? {
+        guard let selectedServiceID else { return nil }
+        return selectedProfile?.services.first { $0.id == selectedServiceID }
+    }
+
+    /// Bindable proxy for the controller's supervision mode, so the toolbar picker also
+    /// persists the choice.
+    var runMode: RunMode {
+        get { controller.runMode }
+        set {
+            guard controller.runMode != newValue else { return }
+            controller.runMode = newValue
+            preferences.runMode = newValue
+            persistNow()
+            Task { await refreshStatus() }
+        }
+    }
+
+    var issues: [ValidationIssue] {
+        guard let profile = selectedProfile else { return [] }
+        return validator.validate(profile, binaryPath: resolvedBinaryPath)
+    }
+
+    var renderedConfig: String {
+        guard let profile = selectedProfile else { return "" }
+        return store.renderedConfig(for: profile)
+    }
+
+    var configURL: URL? { selectedProfile.map { paths.configFile(for: $0) } }
+    var logURL: URL? { selectedProfile.map { paths.logFile(for: $0) } }
+    var launchdLogURL: URL? { selectedProfile.map { paths.stdoutFile(for: $0) } }
+
+    // MARK: - Loading and saving
+
+    func load() {
+        do {
+            profiles = try store.loadProfiles()
+        } catch {
+            profiles = []
+            notice = Notice(kind: .failure, text: "Не удалось прочитать профили: \(error.localizedDescription)")
+        }
+        preferences = store.loadPreferences()
+        controller.runMode = preferences.runMode
+        if profiles.isEmpty {
+            profiles = [.starter()]
+            persistNow()
+        }
+        selectedProfileID = preferences.activeProfileID.flatMap { id in
+            profiles.contains { $0.id == id } ? id : nil
+        } ?? profiles.first?.id
+        selectedServiceID = selectedProfile?.services.first?.id
+        refreshBinary()
+    }
+
+    func update(_ profile: ProxyProfile) {
+        guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+        var updated = profile
+        updated.updatedAt = Date()
+        guard profiles[index] != updated else { return }
+        profiles[index] = updated
+        scheduleSave()
+    }
+
+    /// Called from the UI whenever `profiles` is mutated through a binding.
+    func markProfilesChanged() {
+        scheduleSave()
+    }
+
+    private func scheduleSave() {
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, let self else { return }
+            persistNow()
+            if preferences.applyAutomatically, controller.status.isRunning {
+                await applyAndRestart(silent: true)
+            }
+        }
+    }
+
+    func persistNow() {
+        preferences.activeProfileID = selectedProfileID
+        do {
+            try store.saveProfiles(profiles)
+            try store.savePreferences(preferences)
+        } catch {
+            notice = Notice(kind: .failure, text: "Не удалось сохранить: \(error.localizedDescription)")
+        }
+    }
+
+    /// Stamps the selected profile so the generated config carries the edit time.
+    private func touchTimestamp() {
+        guard let index = profiles.firstIndex(where: { $0.id == selectedProfileID }) else { return }
+        profiles[index].updatedAt = Date()
+    }
+
+    func refreshBinary() {
+        resolvedBinaryPath = BinaryLocator.resolve(
+            override: preferences.binaryPathOverride.isEmpty ? nil : preferences.binaryPathOverride
+        )
+        guard let path = resolvedBinaryPath else {
+            binaryVersion = nil
+            return
+        }
+        Task { [weak self] in
+            let version = await BinaryLocator.version(of: path)
+            self?.binaryVersion = version
+        }
+    }
+
+    // MARK: - Profiles
+
+    func addProfile() {
+        var profile = ProxyProfile.starter()
+        profile.id = UUID()
+        profile.name = uniqueName(base: "Новый профиль")
+        profile.services = profile.services.map { service in
+            var copy = service
+            copy.id = UUID()
+            return copy
+        }
+        profiles.append(profile)
+        selectedProfileID = profile.id
+        selectedServiceID = profile.services.first?.id
+        persistNow()
+    }
+
+    func duplicateSelectedProfile() {
+        guard let source = selectedProfile else { return }
+        var copy = source
+        copy.id = UUID()
+        copy.name = uniqueName(base: source.name + " (копия)")
+        copy.services = source.services.map { service in
+            var new = service
+            new.id = UUID()
+            new.rules = service.rules.map { rule in
+                var newRule = rule
+                newRule.id = UUID()
+                return newRule
+            }
+            return new
+        }
+        profiles.append(copy)
+        selectedProfileID = copy.id
+        persistNow()
+    }
+
+    func deleteProfile(_ profile: ProxyProfile) {
+        Task { await controller.forget(profile: profile) }
+        try? FileManager.default.removeItem(at: paths.configFile(for: profile))
+        profiles.removeAll { $0.id == profile.id }
+        if selectedProfileID == profile.id {
+            selectedProfileID = profiles.first?.id
+            selectedServiceID = selectedProfile?.services.first?.id
+        }
+        persistNow()
+    }
+
+    private func uniqueName(base: String) -> String {
+        var candidate = base
+        var counter = 2
+        while profiles.contains(where: { $0.name == candidate }) {
+            candidate = "\(base) \(counter)"
+            counter += 1
+        }
+        return candidate
+    }
+
+    // MARK: - Services
+
+    func addService(kind: ServiceKind) {
+        guard var profile = selectedProfile else { return }
+        var service = ProxyService.makeDefault(kind: kind)
+        service.port = firstFreePort(startingAt: kind.defaultPort, in: profile)
+        service.name = "\(kind.displayName) :\(service.port)"
+        service.authMethods = [.iponly]
+        service.rules = [AccessRule(action: .allow, sources: "127.0.0.1")]
+        profile.services.append(service)
+        update(profile)
+        selectedServiceID = service.id
+    }
+
+    func deleteService(_ service: ProxyService) {
+        guard var profile = selectedProfile else { return }
+        profile.services.removeAll { $0.id == service.id }
+        update(profile)
+        if selectedServiceID == service.id {
+            selectedServiceID = profile.services.first?.id
+        }
+    }
+
+    func duplicateService(_ service: ProxyService) {
+        guard var profile = selectedProfile else { return }
+        var copy = service
+        copy.id = UUID()
+        copy.port = firstFreePort(startingAt: service.port + 1, in: profile)
+        copy.name = "\(service.displayName) (копия)"
+        copy.rules = service.rules.map { rule in
+            var newRule = rule
+            newRule.id = UUID()
+            return newRule
+        }
+        profile.services.append(copy)
+        update(profile)
+        selectedServiceID = copy.id
+    }
+
+    private func firstFreePort(startingAt port: Int, in profile: ProxyProfile) -> Int {
+        var candidate = max(1, min(port, 65_535))
+        let used = Set(profile.services.map(\.port))
+        while used.contains(candidate), candidate < 65_535 {
+            candidate += 1
+        }
+        return candidate
+    }
+
+    // MARK: - Daemon actions
+
+    var canStart: Bool { resolvedBinaryPath != nil && selectedProfile != nil && !issues.hasErrors }
+
+    @discardableResult
+    func applyConfig(silent: Bool = false) -> Bool {
+        guard let profile = selectedProfile else { return false }
+        let found = issues
+        if found.hasErrors {
+            notice = Notice(kind: .failure, text: DaemonError.configInvalid(found).localizedDescription)
+            return false
+        }
+        do {
+            touchTimestamp()
+            let url = try store.writeConfig(for: selectedProfile ?? profile)
+            if !silent {
+                notice = Notice(kind: .success, text: "Конфиг записан: \(url.path(percentEncoded: false))")
+            }
+            return true
+        } catch {
+            notice = Notice(kind: .failure, text: "Не удалось записать конфиг: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    func start() async {
+        guard let profile = selectedProfile, let binary = resolvedBinaryPath else {
+            notice = Notice(kind: .failure, text: DaemonError.binaryNotFound.localizedDescription)
+            return
+        }
+        guard applyConfig(silent: true) else { return }
+        do {
+            try await controller.start(profile: profile, binaryPath: binary, preferences: preferences)
+            notice = Notice(kind: .success, text: "Профиль «\(profile.name)» запущен.")
+        } catch {
+            notice = Notice(kind: .failure, text: error.localizedDescription)
+        }
+    }
+
+    func stop() async {
+        guard let profile = selectedProfile else { return }
+        do {
+            try await controller.stop(profile: profile)
+            notice = Notice(kind: .info, text: "Профиль «\(profile.name)» остановлен.")
+        } catch {
+            notice = Notice(kind: .failure, text: error.localizedDescription)
+        }
+    }
+
+    func applyAndRestart(silent: Bool = false) async {
+        guard let profile = selectedProfile, let binary = resolvedBinaryPath else { return }
+        guard applyConfig(silent: true) else { return }
+        do {
+            try await controller.restart(profile: profile, binaryPath: binary, preferences: preferences)
+            if !silent {
+                notice = Notice(kind: .success, text: "Конфиг применён, 3proxy перезапущен.")
+            }
+        } catch {
+            notice = Notice(kind: .failure, text: error.localizedDescription)
+        }
+    }
+
+    func toggleRunning() async {
+        if controller.status.isRunning {
+            await stop()
+        } else {
+            await start()
+        }
+    }
+
+    func refreshStatus() async {
+        guard let profile = selectedProfile else { return }
+        await controller.refresh(profile: profile)
+    }
+
+    /// Polls status while the app is open; 3proxy can die on its own and the UI should notice.
+    func startPolling(interval: Duration = .seconds(4)) {
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refreshStatus()
+                try? await Task.sleep(for: interval)
+            }
+        }
+    }
+
+    func stopPolling() {
+        pollTask?.cancel()
+        pollTask = nil
+    }
+
+    // MARK: - Import and export
+
+    func importConfig(from url: URL) {
+        do {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            let name = uniqueName(base: url.deletingPathExtension().lastPathComponent)
+            let result = ConfigParser().parse(text, name: name)
+            profiles.append(result.profile)
+            selectedProfileID = result.profile.id
+            selectedServiceID = result.profile.services.first?.id
+            persistNow()
+            if result.warnings.isEmpty {
+                notice = Notice(kind: .success, text: "Импортировано сервисов: \(result.profile.services.count).")
+            } else {
+                notice = Notice(kind: .info, text: "Импорт с замечаниями: " + result.warnings.joined(separator: " "))
+            }
+        } catch {
+            notice = Notice(kind: .failure, text: "Не удалось прочитать файл: \(error.localizedDescription)")
+        }
+    }
+
+    func exportConfig(to url: URL) {
+        do {
+            try Data(renderedConfig.utf8).write(to: url, options: .atomic)
+            notice = Notice(kind: .success, text: "Конфиг сохранён: \(url.lastPathComponent)")
+        } catch {
+            notice = Notice(kind: .failure, text: "Не удалось сохранить: \(error.localizedDescription)")
+        }
+    }
+
+    func followLog() {
+        guard let logURL else { return }
+        tailer.follow(logURL)
+    }
+}

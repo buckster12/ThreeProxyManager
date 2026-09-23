@@ -1,0 +1,91 @@
+import Foundation
+
+/// User-level settings that are not part of any profile.
+struct Preferences: Codable, Hashable, Sendable {
+    /// Explicit path to the 3proxy binary; empty means "search the usual places".
+    var binaryPathOverride: String = ""
+    /// Profile started by the toolbar/menu-bar toggle.
+    var activeProfileID: UUID?
+    /// Keep the daemon alive via launchd (`KeepAlive`) and start it at login (`RunAtLoad`).
+    var keepAlive: Bool = true
+    var startAtLogin: Bool = true
+    /// Write the config and restart the daemon as soon as an edit is made.
+    var applyAutomatically: Bool = false
+    /// Remembered supervision mode.
+    var runMode: RunMode = .launchAgent
+}
+
+/// Reads and writes `profiles.json` / `preferences.json`.
+///
+/// Both files are written with mode 0600: a profile can hold proxy passwords, and the
+/// rendered `3proxy.cfg` holds them in plaintext no matter what we do — 3proxy needs to
+/// read them back.
+struct ProfileStore: Sendable {
+    let paths: AppPaths
+
+    init(paths: AppPaths = .shared) {
+        self.paths = paths
+    }
+
+    private static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }()
+
+    private static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }()
+
+    func loadProfiles() throws -> [ProxyProfile] {
+        guard let data = try? Data(contentsOf: paths.profilesFile) else { return [] }
+        return try Self.decoder.decode([ProxyProfile].self, from: data)
+    }
+
+    func saveProfiles(_ profiles: [ProxyProfile]) throws {
+        try paths.ensureDirectories()
+        let data = try Self.encoder.encode(profiles)
+        try writePrivately(data, to: paths.profilesFile)
+    }
+
+    func loadPreferences() -> Preferences {
+        guard let data = try? Data(contentsOf: paths.preferencesFile),
+              let preferences = try? Self.decoder.decode(Preferences.self, from: data)
+        else { return Preferences() }
+        return preferences
+    }
+
+    func savePreferences(_ preferences: Preferences) throws {
+        try paths.ensureDirectories()
+        let data = try Self.encoder.encode(preferences)
+        try writePrivately(data, to: paths.preferencesFile)
+    }
+
+    /// Renders the profile and writes its `3proxy.cfg`, returning the path written.
+    @discardableResult
+    func writeConfig(for profile: ProxyProfile) throws -> URL {
+        try paths.ensureDirectories()
+        let renderer = ConfigRenderer(paths: .init(
+            logFile: paths.logFile(for: profile).path(percentEncoded: false),
+            pidFile: paths.pidFile(for: profile).path(percentEncoded: false)
+        ))
+        let url = paths.configFile(for: profile)
+        try writePrivately(Data(renderer.render(profile).utf8), to: url)
+        return url
+    }
+
+    func renderedConfig(for profile: ProxyProfile) -> String {
+        ConfigRenderer(paths: .init(
+            logFile: paths.logFile(for: profile).path(percentEncoded: false),
+            pidFile: paths.pidFile(for: profile).path(percentEncoded: false)
+        )).render(profile)
+    }
+
+    private func writePrivately(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+}
