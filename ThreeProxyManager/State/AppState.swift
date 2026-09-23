@@ -8,7 +8,6 @@ import Observation
 final class AppState {
     enum Tab: String, CaseIterable, Identifiable {
         case services
-        case users
         case access
         case global
         case config
@@ -19,7 +18,6 @@ final class AppState {
         var title: String {
             switch self {
             case .services: "Сервисы"
-            case .users: "Пользователи"
             case .access: "Доступ"
             case .global: "Общие"
             case .config: "Конфиг"
@@ -30,7 +28,6 @@ final class AppState {
         var symbolName: String {
             switch self {
             case .services: "server.rack"
-            case .users: "person.2"
             case .access: "lock.shield"
             case .global: "gearshape"
             case .config: "doc.plaintext"

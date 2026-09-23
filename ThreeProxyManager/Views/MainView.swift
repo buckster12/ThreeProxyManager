@@ -76,8 +76,6 @@ struct MainView: View {
         switch state.selectedTab {
         case .services:
             ServicesView(profile: profile, state: state)
-        case .users:
-            UsersView(profile: profile)
         case .access:
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -102,19 +100,6 @@ struct MainView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        // The tab switcher lives in the toolbar, not in the content: laid out inside the detail
-        // pane it lost its height to whatever tab was showing and disappeared entirely.
-        ToolbarItem(placement: .principal) {
-            Picker("", selection: $state.selectedTab) {
-                ForEach(AppState.Tab.allCases) { tab in
-                    Label(tab.title, systemImage: tab.symbolName).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .disabled(state.selectedProfile == nil)
-        }
-
         ToolbarItemGroup(placement: .navigation) {
             Button {
                 showingAddUpstream = true

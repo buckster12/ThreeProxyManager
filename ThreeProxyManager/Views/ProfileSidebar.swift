@@ -1,13 +1,45 @@
 import AppKit
 import SwiftUI
 
-/// Profile list with the status of the running one.
+/// One row of the sidebar: a profile, or a section of the selected profile.
+///
+/// Both live in one `List` so a single selection drives the whole sidebar — two stacked
+/// lists would each want to be greedy and fight over the height.
+enum SidebarItem: Hashable {
+    case profile(UUID)
+    case section(AppState.Tab)
+}
+
+/// Profiles on top, the selected profile's sections below.
 struct ProfileSidebar: View {
     @Bindable var state: AppState
     @State private var profileToDelete: ProxyProfile?
 
+    /// Maps the two independent selections in `AppState` onto the one the `List` drives.
+    private var selection: Binding<SidebarItem?> {
+        Binding(
+            get: { state.selectedProfileID.map { .profile($0) } },
+            set: { item in
+                switch item {
+                case .profile(let id): state.selectedProfileID = id
+                case .section(let tab): state.selectedTab = tab
+                case nil: break
+                }
+            }
+        )
+    }
+
     var body: some View {
-        List(selection: $state.selectedProfileID) {
+        List(selection: selection) {
+            Section("Разделы") {
+                ForEach(AppState.Tab.allCases) { tab in
+                    Label(tab.title, systemImage: tab.symbolName)
+                        .foregroundStyle(state.selectedTab == tab ? Color.accentColor : .primary)
+                        .fontWeight(state.selectedTab == tab ? .semibold : .regular)
+                        .tag(SidebarItem.section(tab))
+                }
+            }
+
             Section("Профили") {
                 ForEach(state.profiles) { profile in
                     HStack(spacing: 8) {
@@ -25,7 +57,7 @@ struct ProfileSidebar: View {
                             StatusIndicator(status: state.controller.status, showsLabel: false)
                         }
                     }
-                    .tag(profile.id)
+                    .tag(SidebarItem.profile(profile.id))
                     .contextMenu {
                         Button("Дублировать") {
                             state.selectedProfileID = profile.id
