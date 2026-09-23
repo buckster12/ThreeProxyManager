@@ -117,8 +117,6 @@ struct ConfigRenderer: Sendable {
         // `flush` drops the ACLs of the previous block so services stay independent.
         lines.append("flush")
 
-        let upstreams = service.parents.filter { !$0.host.trimmed.isEmpty }
-
         // `auth none` disables ACLs **and** parent redirection (man 3proxy.cfg), so it would
         // quietly turn the proxy into a direct route. Never emit it: the weakest thing this
         // app writes is `iponly`.
@@ -126,7 +124,10 @@ struct ConfigRenderer: Sendable {
         if methods.isEmpty { methods = [.iponly] }
         lines.append("auth " + methods.map(\.rawValue).joined(separator: " "))
 
-        guard !upstreams.isEmpty else {
+        // Exactly one upstream is written. 3proxy treats consecutive `parent` lines of equal
+        // weight as one group and picks from it at random, so emitting the whole list would
+        // send traffic through an arbitrary proxy instead of the one chosen in the UI.
+        guard let upstream = service.activeParent else {
             // Fail-closed. `parent` only extends an `allow`, so with no upstream the honest
             // config is one with no `allow` at all — nothing gets out rather than everything
             // getting out directly.
@@ -144,9 +145,10 @@ struct ConfigRenderer: Sendable {
             lines.append(contentsOf: Self.ruleLines(rule))
         }
 
-        for parent in upstreams {
-            lines.append(Self.parentLine(parent))
-        }
+        // Weight matters only inside a group; with a single parent 1000 means "always use it".
+        var chosen = upstream
+        chosen.weight = 1000
+        lines.append(Self.parentLine(chosen))
 
         if service.maxConnections > 0 {
             lines.append("maxconn \(service.maxConnections)")

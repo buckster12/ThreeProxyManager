@@ -27,8 +27,13 @@ struct ProxyService: Codable, Identifiable, Hashable, Sendable {
     var maxConnections: Int = 0
     /// ACL lines that apply to this service only.
     var rules: [AccessRule] = []
-    /// `parent` chain applied to this service.
+    /// Upstreams known for this service. Only one of them ends up in the config.
     var parents: [ParentProxy] = []
+    /// Which upstream the traffic actually goes through; the rest stay as candidates.
+    ///
+    /// `nil` — or an id whose upstream has been deleted — falls back to the first usable one,
+    /// so profiles saved before this field existed still render a `parent`.
+    var activeParentID: UUID?
     /// Extra directives copied verbatim into the service block.
     var extraDirectives: String = ""
     /// Raw flags appended to the service line, e.g. `-ol`.
@@ -45,6 +50,18 @@ struct ProxyService: Codable, Identifiable, Hashable, Sendable {
     }
 
     var requiresCredentials: Bool { authMethods.contains(.strong) }
+
+    /// Upstreams complete enough to be written out at all.
+    var usableParents: [ParentProxy] { parents.filter { !$0.host.trimmed.isEmpty } }
+
+    /// The single upstream `ConfigRenderer` chains through.
+    var activeParent: ParentProxy? {
+        let usable = usableParents
+        if let id = activeParentID, let chosen = usable.first(where: { $0.id == id }) { return chosen }
+        return usable.first
+    }
+
+    func isActiveParent(_ parent: ParentProxy) -> Bool { activeParent?.id == parent.id }
 
     static func makeDefault(kind: ServiceKind = .proxy) -> ProxyService {
         var service = ProxyService()

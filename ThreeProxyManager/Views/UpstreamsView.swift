@@ -26,7 +26,7 @@ struct UpstreamsView: View {
             if parents.isEmpty {
                 EmptyStateView(title: "Апстримов нет",
                                systemImage: "point.3.connected.trianglepath.dotted",
-                               message: "Пока не добавлен ни один SOCKS, трафик наружу идёт напрямую.")
+                               message: "Пока не добавлен ни один SOCKS, наружу не выходит ничего: конфиг содержит только deny *.")
             } else {
                 list
             }
@@ -77,6 +77,13 @@ struct UpstreamsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+
+            if !parents.isEmpty {
+                Text(switchHint)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(12)
     }
@@ -94,7 +101,13 @@ struct UpstreamsView: View {
 
     private func row(_ parent: ParentProxy) -> some View {
         let item = upstreams.health(for: parent)
+        let active = isActive(parent)
         return HStack(spacing: 10) {
+            Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                .imageScale(.large)
+                .foregroundStyle(active ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
+                .help(active ? "Активный апстрим — трафик идёт через него" : "Сделать активным")
+
             Circle()
                 .fill(color(for: item))
                 .frame(width: 9, height: 9)
@@ -150,6 +163,10 @@ struct UpstreamsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .background(active ? Color.accentColor.opacity(0.12) : .clear)
+        // The two buttons above still get the tap first, so this only fires on the row itself.
+        .contentShape(Rectangle())
+        .onTapGesture { setActive(parent) }
     }
 
     private func color(for item: UpstreamHealth) -> Color {
@@ -168,9 +185,28 @@ struct UpstreamsView: View {
         }.map(\.id)
     }
 
+    private func isActive(_ parent: ParentProxy) -> Bool {
+        guard let index = serviceIndex else { return false }
+        return profile.services[index].isActiveParent(parent)
+    }
+
+    /// Switching is an ordinary profile edit, so it obeys «Применять изменения сразу» like
+    /// every other one — no separate confirmation of its own.
+    private func setActive(_ parent: ParentProxy) {
+        guard let index = serviceIndex, profile.services[index].activeParentID != parent.id else { return }
+        profile.services[index].activeParentID = parent.id
+    }
+
+    private var switchHint: String {
+        state.preferences.applyAutomatically
+            ? "Наружу идёт только отмеченный апстрим, остальные лежат про запас. Переключение сразу переписывает конфиг и перезапускает 3proxy — открытые соединения при этом обрываются."
+            : "Наружу идёт только отмеченный апстрим, остальные лежат про запас. Переключение вступит в силу после «Применить»."
+    }
+
     private func remove(_ parent: ParentProxy) {
         guard let index = serviceIndex else { return }
         profile.services[index].parents.removeAll { $0.id == parent.id }
+        dropActiveIfGone(index)
         upstreams.forget(parent.id)
     }
 
@@ -178,6 +214,16 @@ struct UpstreamsView: View {
         guard let index = serviceIndex else { return }
         let dead = Set(deadIdentifiers)
         profile.services[index].parents.removeAll { dead.contains($0.id) }
+        dropActiveIfGone(index)
         for id in dead { upstreams.forget(id) }
+    }
+
+    /// A dangling id would fall back to the first upstream anyway; clearing it keeps
+    /// profiles.json from carrying a reference to something that no longer exists.
+    private func dropActiveIfGone(_ index: Int) {
+        let service = profile.services[index]
+        guard let id = service.activeParentID, !service.parents.contains(where: { $0.id == id })
+        else { return }
+        profile.services[index].activeParentID = service.parents.first?.id
     }
 }

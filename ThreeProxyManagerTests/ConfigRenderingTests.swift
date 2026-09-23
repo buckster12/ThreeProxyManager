@@ -314,3 +314,103 @@ struct BlockedConfigTests {
         #expect(text.contains("deny *"))
     }
 }
+
+@Suite("Активный апстрим")
+struct ActiveUpstreamTests {
+    private func upstream(_ host: String, port: Int = 1080) -> ParentProxy {
+        var parent = ParentProxy()
+        parent.host = host
+        parent.port = port
+        parent.kind = .socks5Plus
+        return parent
+    }
+
+    /// При нескольких `parent` с одинаковым весом 3proxy выбирает из группы случайно —
+    /// поэтому в конфиг обязан попасть ровно один, и именно выбранный.
+    @Test("В конфиг попадает ровно один parent — выбранный")
+    func rendersOnlyTheActiveUpstream() {
+        var profile = ProxyProfile.starter()
+        let first = upstream("10.9.0.1")
+        let second = upstream("10.9.0.2")
+        let third = upstream("10.9.0.3")
+        profile.services[0].parents = [first, second, third]
+        profile.services[0].activeParentID = second.id
+        profile.services[1].parents = []
+
+        let lines = renderer.render(profile).split(separator: "\n").map(String.init)
+        let parentLines = lines.filter { $0.hasPrefix("parent ") }
+
+        #expect(parentLines.count == 1)
+        #expect(parentLines.first == "parent 1000 socks5+ 10.9.0.2 1080")
+        #expect(!lines.contains { $0.contains("10.9.0.1") })
+        #expect(!lines.contains { $0.contains("10.9.0.3") })
+    }
+
+    /// Профили, сохранённые до появления поля, активного апстрима не знают.
+    @Test("Без выбранного берётся первый апстрим в списке")
+    func fallsBackToTheFirstUpstream() {
+        var profile = ProxyProfile.starter()
+        profile.services[0].parents = [upstream("10.9.0.1"), upstream("10.9.0.2")]
+        profile.services[0].activeParentID = nil
+
+        let text = renderer.render(profile)
+        #expect(text.contains("parent 1000 socks5+ 10.9.0.1 1080"))
+        #expect(!text.contains("10.9.0.2"))
+    }
+
+    @Test("Ссылка на удалённый апстрим не оставляет сервис без parent")
+    func danglingIdentifierFallsBack() throws {
+        var profile = ProxyProfile.starter()
+        profile.services[0].parents = [upstream("10.9.0.1")]
+        profile.services[0].activeParentID = UUID()
+
+        let lines = renderer.render(profile).split(separator: "\n").map(String.init)
+        #expect(lines.contains("parent 1000 socks5+ 10.9.0.1 1080"))
+        // Блок этого сервиса не должен схлопнуться в «всё запрещено».
+        let serviceIndex = try #require(lines.firstIndex { $0.hasPrefix("proxy ") })
+        #expect(!lines[..<serviceIndex].contains("deny *"))
+    }
+
+    /// Вес имеет смысл только внутри группы; с одним `parent` он обязан быть 1000,
+    /// иначе 3proxy с какой-то вероятностью пойдёт напрямую.
+    @Test("Вес выбранного апстрима всегда 1000")
+    func activeUpstreamAlwaysWeighsFull() {
+        var profile = ProxyProfile.starter()
+        var parent = upstream("10.9.0.1")
+        parent.weight = 250
+        profile.services[0].parents = [parent]
+        profile.services[0].activeParentID = parent.id
+
+        let text = renderer.render(profile)
+        #expect(text.contains("parent 1000 socks5+ 10.9.0.1 1080"))
+    }
+
+    @Test("Апстрим без хоста не считается выбранным")
+    func emptyHostIsNotUsable() {
+        var profile = ProxyProfile.starter()
+        let blank = ParentProxy()
+        let real = upstream("10.9.0.1")
+        profile.services[0].parents = [blank, real]
+        profile.services[0].activeParentID = blank.id
+
+        let text = renderer.render(profile)
+        #expect(text.contains("parent 1000 socks5+ 10.9.0.1 1080"))
+    }
+
+    @Test("После разбора конфига выбранным становится прочитанный parent")
+    func parsingMarksTheParentActive() {
+        var profile = ProxyProfile.starter()
+        let chosen = upstream("10.9.0.2")
+        profile.services[0].parents = [upstream("10.9.0.1"), chosen]
+        profile.services[0].activeParentID = chosen.id
+
+        let parsed = ConfigParser().parse(renderer.render(profile)).profile
+        let service = parsed.services[0]
+
+        #expect(service.parents.count == 1)
+        #expect(service.activeParentID == service.parents.first?.id)
+        #expect(service.activeParent?.host == "10.9.0.2")
+        // Повторный рендер даёт тот же текст — round-trip держится.
+        #expect(renderer.render(parsed).contains("parent 1000 socks5+ 10.9.0.2 1080"))
+    }
+}

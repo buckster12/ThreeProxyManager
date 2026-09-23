@@ -84,6 +84,9 @@ struct ConfigParser: Sendable {
                 service.authMethods = pending.authMethods.isEmpty ? [.none] : pending.authMethods
                 service.rules = pending.rules
                 service.parents = pending.parents
+                // The renderer writes a single `parent`; a hand-written config may list
+                // several, and then the first one is what 3proxy would have reached first.
+                service.activeParentID = pending.parents.first?.id
                 service.maxConnections = pending.maxConnections
                 service.extraDirectives = pending.extra.joined(separator: "\n")
                 if let label = pending.comments.first, !label.isEmpty {

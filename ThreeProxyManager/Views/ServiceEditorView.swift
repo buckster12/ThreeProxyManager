@@ -137,9 +137,14 @@ struct ParentListEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if parents.isEmpty {
-                Text("Прямые подключения. Добавьте родителя, чтобы цеплять запросы к другому прокси.")
+                Text("Без родителя сервис никуда не ходит: конфиг тогда содержит только deny *.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            } else {
+                Text("В конфиг попадает ровно один родитель. Какой именно — выбирается на вкладке «Апстримы», остальные остаются кандидатами.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             ForEach($parents) { $parent in
                 VStack(alignment: .leading, spacing: 4) {
@@ -165,10 +170,6 @@ struct ParentListEditor: View {
                     HStack {
                         TextField("Логин", text: $parent.username)
                         SecureField("Пароль", text: $parent.password)
-                        TextField("Вес", value: $parent.weight, format: .number.grouping(.never))
-                            .frame(width: 70)
-                            .monospacedDigit()
-                            .help("1000 — использовать всегда; меньшие значения распределяют нагрузку между родителями.")
                     }
                 }
                 .padding(8)

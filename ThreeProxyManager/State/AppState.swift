@@ -342,6 +342,11 @@ final class AppState {
               let index = profile.services.firstIndex(where: { $0.id == serviceID })
         else { return }
         profile.services[index].parents.append(contentsOf: parents)
+        // The first upstream a service ever gets becomes the active one: otherwise the list
+        // would fill up while the config still had nothing to chain through.
+        if profile.services[index].activeParentID == nil {
+            profile.services[index].activeParentID = parents.first?.id
+        }
         update(profile)
         let label = profile.services[index].displayName
         notice = Notice(kind: .success,
