@@ -8,12 +8,15 @@ struct MainView: View {
     @State private var showingAddUpstream = false
 
     var body: some View {
-        NavigationSplitView {
+        // Сайдбар не прячется: скрывать единственную навигацию нечем и незачем.
+        NavigationSplitView(columnVisibility: .constant(.all)) {
             ProfileSidebar(state: state)
-                .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
+                .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 300)
         } detail: {
             detail
+                .frame(minWidth: 620, minHeight: 480)
         }
+        .toolbar(removing: .sidebarToggle)
         .navigationTitle(state.selectedProfile?.name ?? "3proxy Manager")
         .navigationSubtitle(state.controller.status.summary)
         .toolbar { toolbarContent }

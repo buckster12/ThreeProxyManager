@@ -6,8 +6,10 @@ struct ThreeProxyManagerApp: App {
 
     var body: some Scene {
         Window("3proxy Manager", id: MainWindowID.value) {
+            // Никакого .frame(minWidth:minHeight:) на MainView: он навешивается прямо на
+            // NavigationSplitView, тот перестаёт нормально раскладывать колонки и схлопывает
+            // сайдбар вместе с содержимым детали. Минимумы задают сами колонки.
             MainView(state: state)
-                .frame(minWidth: 900, minHeight: 560)
         }
         .defaultSize(width: 1080, height: 700)
         .commands { commands }
