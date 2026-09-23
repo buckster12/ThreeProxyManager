@@ -6,7 +6,7 @@ import Observation
 @MainActor
 @Observable
 final class AppState {
-    enum Tab: String, CaseIterable, Identifiable {
+    enum Tab: String, CaseIterable, Identifiable, Hashable {
         case services
         case access
         case global

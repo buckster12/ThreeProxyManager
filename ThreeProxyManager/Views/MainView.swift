@@ -79,7 +79,8 @@ struct MainView: View {
         case .access:
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Эти правила добавляются в каждый сервис профиля. 3proxy сбрасывает список ACL директивой flush между блоками, поэтому приложение повторяет их в каждом блоке конфига.")
+                    AccessRulesHelp()
+                    Text("Эти правила добавляются в каждый сервис. 3proxy сбрасывает список ACL директивой flush между блоками, поэтому приложение повторяет их в каждом блоке конфига.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

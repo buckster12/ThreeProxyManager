@@ -44,8 +44,10 @@ struct ConfigPreviewView: View {
                 Text(state.renderedConfig)
                     .font(.system(.caption, design: .monospaced))
                     .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
+                    // Без maxHeight текст висит по центру пустой области, а не начинается
+                    // сверху слева, как ожидается от файла.
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .background(Color(nsColor: .textBackgroundColor))
         }
@@ -79,6 +81,23 @@ struct LogView: View {
         source == .proxy ? state.logURL : state.launchdLogURL
     }
 
+    /// The log file only appears once 3proxy has run, so an empty one is usually not a fault.
+    private var emptyLogHint: String {
+        switch source {
+        case .proxy:
+            "\n\n3proxy создаёт файл при первом запуске. Если прокси не стартует, смотрите «Вывод процесса» — туда попадают ошибки разбора конфига."
+        case .launchd:
+            "\n\nСюда пишутся stdout и stderr самого 3proxy. Файл появляется после первой попытки запуска."
+        }
+    }
+
+    /// Copies the file, not the on-screen tail: the tailer keeps only the last window of it.
+    private func copyWholeLog() {
+        guard let url, let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -96,6 +115,12 @@ struct LogView: View {
                 } label: {
                     Label("Обновить", systemImage: "arrow.clockwise")
                 }
+                Button {
+                    copyWholeLog()
+                } label: {
+                    Label("Копировать всё", systemImage: "doc.on.doc")
+                }
+                .help("Скопировать файл целиком, а не только показанный хвост")
                 Button {
                     state.tailer.clearScreen()
                 } label: {
@@ -121,8 +146,9 @@ struct LogView: View {
             Divider()
 
             if let message = state.tailer.errorMessage {
-                ContentUnavailableView("Лог недоступен", systemImage: "doc.questionmark",
-                                       description: Text(message))
+                EmptyStateView(title: "Лога пока нет",
+                               systemImage: "doc.questionmark",
+                               message: message + emptyLogHint)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
