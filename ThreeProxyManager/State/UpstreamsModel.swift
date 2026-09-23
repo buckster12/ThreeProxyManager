@@ -14,6 +14,11 @@ final class UpstreamsModel {
     /// Ask a third party where each proxy sits. Off by default — see `GeoLookup`.
     var looksUpLocation = false
 
+    /// Also check that a browser can get through. On by default: an upstream that completes
+    /// the SOCKS5 handshake and still breaks every HTTPS page is the failure this app is
+    /// worst at explaining, and the only one the user cannot diagnose from the UI.
+    var checksBrowser = true
+
     private var tasks: [UUID: Task<Void, Never>] = [:]
 
     func health(for parent: ParentProxy) -> UpstreamHealth {
@@ -23,16 +28,17 @@ final class UpstreamsModel {
     func check(_ parent: ParentProxy) {
         tasks[parent.id]?.cancel()
         health[parent.id] = UpstreamHealth(state: .checking,
-                                           location: health[parent.id]?.location,
+                                           place: health[parent.id]?.place,
                                            address: health[parent.id]?.address)
         let wantsLocation = looksUpLocation
+        let wantsBrowserCheck = checksBrowser
         tasks[parent.id] = Task { [weak self] in
-            var result = await UpstreamProbe.check(parent)
+            var result = await UpstreamProbe.check(parent, checksBrowser: wantsBrowserCheck)
             if wantsLocation, let found = await GeoLookup.look(up: parent.host) {
-                result.location = found.place.summary
+                result.place = found.place
                 result.address = found.address
             } else {
-                result.location = self?.health[parent.id]?.location
+                result.place = self?.health[parent.id]?.place
                 result.address = self?.health[parent.id]?.address
             }
             guard !Task.isCancelled else { return }
@@ -74,9 +80,11 @@ final class UpstreamsModel {
         }
     }
 
+    /// Живой, но негодный для браузера уезжает ниже любого рабочего: по скорости он может
+    /// быть лучшим в списке, а пользы от него нет.
     private func rank(_ item: UpstreamHealth) -> Int {
         switch item.state {
-        case .alive(let ms): ms
+        case .alive(let ms): item.isBrowserBroken ? 2_500_000 + ms : ms
         case .checking: 1_000_000
         case .unknown: 2_000_000
         case .failed: 3_000_000

@@ -18,6 +18,52 @@ struct GeoLookup: Sendable {
             let parts = [city, country].compactMap { $0?.trimmed }.filter { !$0.isEmpty }
             return parts.isEmpty ? nil : parts.joined(separator: ", ")
         }
+
+        /// Whose address this is, as far as a free lookup can tell.
+        enum Hosting: Sendable, Equatable {
+            case unknown
+            case datacenter
+            case residential
+
+            var displayName: String {
+                switch self {
+                case .unknown: "—"
+                case .datacenter: "датацентр"
+                case .residential: "residential?"
+                }
+            }
+        }
+
+        /// Networks whose name in the ASN record gives them away as hosting providers.
+        ///
+        /// Deliberately a keyword list and not a verdict: telling a datacenter address from a
+        /// residential one properly needs a paid feed (ipinfo's privacy detection, IPQS and
+        /// the like). What is free here is the ASN description, and for the big providers it
+        /// is unambiguous — which covers most proxies that get sold as "residential".
+        private static let hostingKeywords = [
+            "amazon", "aws", "google", "microsoft", "azure", "oracle", "digitalocean",
+            "linode", "akamai", "cloudflare", "ovh", "hetzner", "contabo", "vultr",
+            "choopa", "leaseweb", "m247", "datacamp", "scaleway", "upcloud", "netcup",
+            "servers.com", "hostinger", "namecheap", "godaddy", "ionos", "1&1",
+            "datacenter", "data center", "hosting", "server", "cloud", "vps", "colo",
+        ]
+
+        /// Best guess from the ASN description. `.unknown` when there is nothing to go on —
+        /// never a confident "residential", because that is exactly what cannot be proven
+        /// from an ASN name alone.
+        var hosting: Hosting {
+            guard let org = organisation?.lowercased(), !org.trimmed.isEmpty else { return .unknown }
+            if Self.hostingKeywords.contains(where: org.contains) { return .datacenter }
+            return .residential
+        }
+
+        /// "AS16276 OVH SAS" → "OVH SAS"; the number is already in the tooltip.
+        var providerName: String? {
+            guard let org = organisation?.trimmed, !org.isEmpty else { return nil }
+            let parts = org.split(separator: " ", maxSplits: 1)
+            if parts.count == 2, parts[0].hasPrefix("AS") { return String(parts[1]) }
+            return org
+        }
     }
 
     private static let session: URLSession = {

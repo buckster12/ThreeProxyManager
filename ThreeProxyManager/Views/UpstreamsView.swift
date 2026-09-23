@@ -40,7 +40,7 @@ struct UpstreamsView: View {
                                systemImage: "point.3.connected.trianglepath.dotted",
                                message: "Пока не добавлен ни один SOCKS, наружу не выходит ничего: конфиг содержит только deny *.")
             } else {
-                list
+                table
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -100,9 +100,16 @@ struct UpstreamsView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
 
-            Toggle("Определять страну по IP", isOn: $upstreams.looksUpLocation)
-                .controlSize(.small)
-            Text("Адреса прокси при этом уходят на сторонний сервис ipinfo.io. Проверка живости работает и без этого — она идёт напрямую к самому прокси.")
+            HStack(spacing: 16) {
+                Toggle("Определять страну по IP", isOn: $upstreams.looksUpLocation)
+                Toggle("Проверять пригодность для браузера", isOn: $upstreams.checksBrowser)
+            }
+            .controlSize(.small)
+            Text("Страна, регион и провайдер приходят от стороннего сервиса ipinfo.io — адреса прокси при этом покидают машину. «Датацентр» — догадка по названию сети в ASN, точный ответ дают только платные базы. Проверка живости и браузерная работают без этого: обе идут к самому прокси.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Браузерная проверка открывает через прокси соединение к example.com и шлёт TLS-рукопожатие того размера, что шлёт Chrome. Именно на нём ломаются прокси, которые SOCKS-проверку проходят идеально.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -123,85 +130,133 @@ struct UpstreamsView: View {
         .padding(12)
     }
 
-    private var list: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(upstreams.sorted(parents)) { parent in
-                    row(parent)
-                    Divider()
+    /// A table rather than a list: picking an upstream means comparing latency, country and
+    /// whether a browser survives it — columns line those up, stacked rows do not.
+    private var table: some View {
+        Table(upstreams.sorted(parents)) {
+            TableColumn("") { parent in
+                Image(systemName: isActive(parent) ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(isActive(parent) ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
+                    .help(isActive(parent) ? "Активный — трафик идёт через него" : "Сделать активным")
+                    .contentShape(Rectangle())
+                    .onTapGesture { setActive(parent) }
+            }
+            .width(24)
+
+            TableColumn("Адрес") { parent in
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(color(for: upstreams.health(for: parent)))
+                        .frame(width: 8, height: 8)
+                    Text("\(parent.host):\(parent.port)")
+                        .font(.system(.body, design: .monospaced))
+                        .textSelection(.enabled)
                 }
+            }
+            .width(min: 150, ideal: 190)
+
+            TableColumn("Пинг") { parent in
+                let item = upstreams.health(for: parent)
+                if item.isBusy {
+                    ProgressView().controlSize(.small)
+                } else if case .alive(let ms) = item.state {
+                    Text("\(ms) мс").monospacedDigit()
+                } else {
+                    Text(item.summary)
+                        .foregroundStyle(color(for: item))
+                        .lineLimit(1)
+                        .help(item.summary)
+                }
+            }
+            .width(min: 60, ideal: 80)
+
+            TableColumn("Браузер") { parent in
+                browserCell(upstreams.health(for: parent))
+            }
+            .width(min: 90, ideal: 110)
+
+            TableColumn("Страна") { parent in
+                Text(upstreams.health(for: parent).place?.summary ?? "—")
+                    .foregroundStyle(upstreams.health(for: parent).place == nil ? .secondary : .primary)
+                    .lineLimit(1)
+            }
+            .width(min: 90, ideal: 120)
+
+            TableColumn("Регион") { parent in
+                Text(upstreams.health(for: parent).place?.region ?? "—")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .width(min: 80, ideal: 110)
+
+            TableColumn("Провайдер") { parent in
+                let place = upstreams.health(for: parent).place
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(place?.providerName ?? "—")
+                        .lineLimit(1)
+                    if let place, place.hosting != .unknown {
+                        Text(place.hosting.displayName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .help(place?.organisation ?? "")
+            }
+            .width(min: 110, ideal: 150)
+
+            TableColumn("Тип") { parent in
+                Text(parent.kind.displayName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .width(min: 60, ideal: 70)
+        }
+        .tableStyle(.inset(alternatesRowBackgrounds: true))
+        .contextMenu(forSelectionType: ParentProxy.ID.self) { ids in
+            Button("Сделать активным") {
+                if let id = ids.first, let parent = parents.first(where: { $0.id == id }) {
+                    setActive(parent)
+                }
+            }
+            .disabled(ids.count != 1)
+            Button("Проверить") {
+                for parent in parents where ids.contains(parent.id) { upstreams.check(parent) }
+            }
+            Button("Удалить", role: .destructive) {
+                for parent in parents where ids.contains(parent.id) { remove(parent) }
+            }
+        } primaryAction: { ids in
+            if let id = ids.first, let parent = parents.first(where: { $0.id == id }) {
+                setActive(parent)
             }
         }
     }
 
-    private func row(_ parent: ParentProxy) -> some View {
-        let item = upstreams.health(for: parent)
-        let active = isActive(parent)
-        return HStack(spacing: 10) {
-            Image(systemName: active ? "checkmark.circle.fill" : "circle")
-                .imageScale(.large)
-                .foregroundStyle(active ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
-                .help(active ? "Активный апстрим — трафик идёт через него" : "Сделать активным")
-
-            Circle()
-                .fill(color(for: item))
-                .frame(width: 9, height: 9)
-                .overlay(Circle().strokeBorder(.black.opacity(0.15)))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(parent.host):\(parent.port)")
-                    .font(.system(.body, design: .monospaced))
-                    .textSelection(.enabled)
-                HStack(spacing: 8) {
-                    Text(parent.kind.displayName)
-                    if !parent.username.trimmed.isEmpty {
-                        Text("логин \(parent.username)")
-                    }
-                    if let location = item.location {
-                        Label(location, systemImage: "mappin.and.ellipse")
-                    }
-                    if let address = item.address, address != parent.host {
-                        Text(address)
-                    }
-                }
+    /// The verdict that costs the most to discover by hand — an upstream that answers the
+    /// SOCKS handshake and still hangs every HTTPS page.
+    @ViewBuilder
+    private func browserCell(_ item: UpstreamHealth) -> some View {
+        switch item.browserReach {
+        case .notChecked:
+            Text("—").foregroundStyle(.secondary)
+        case .ok:
+            Label("годен", systemImage: "checkmark.circle.fill")
+                .labelStyle(.titleAndIcon)
+                .foregroundStyle(.green)
                 .font(.caption)
+        case .dropsLargeHandshake:
+            Label("рвёт TLS", systemImage: "exclamationmark.triangle.fill")
+                .labelStyle(.titleAndIcon)
+                .foregroundStyle(.orange)
+                .font(.caption)
+                .help(item.warning ?? "")
+        case .testHostUnreachable:
+            Label("неясно", systemImage: "questionmark.circle")
+                .labelStyle(.titleAndIcon)
                 .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 8)
-
-            if item.isBusy {
-                ProgressView().controlSize(.small)
-            } else {
-                Text(item.summary)
-                    .font(.caption)
-                    .foregroundStyle(color(for: item))
-                    .lineLimit(2)
-                    .frame(maxWidth: 220, alignment: .trailing)
-            }
-
-            Button {
-                upstreams.check(parent)
-            } label: {
-                Image(systemName: "arrow.clockwise")
-            }
-            .buttonStyle(.borderless)
-            .help("Проверить этот апстрим")
-
-            Button {
-                remove(parent)
-            } label: {
-                Image(systemName: "trash")
-            }
-            .buttonStyle(.borderless)
-            .help("Удалить")
+                .font(.caption)
+                .help(item.warning ?? "")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(active ? Color.accentColor.opacity(0.12) : .clear)
-        // The two buttons above still get the tap first, so this only fires on the row itself.
-        .contentShape(Rectangle())
-        .onTapGesture { setActive(parent) }
     }
 
     private func color(for item: UpstreamHealth) -> Color {
