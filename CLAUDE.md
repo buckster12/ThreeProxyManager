@@ -9,8 +9,11 @@
 ## Сборка и тесты
 
 ```sh
-xcodebuild -project ThreeProxyManager.xcodeproj -scheme ThreeProxyManager -destination 'platform=macOS' test
+# Таймаут обязателен: сетевые тесты на машине с файрволом подвисают на запросе разрешения.
+xcodebuild -project ThreeProxyManager.xcodeproj -scheme ThreeProxyManager -destination 'platform=macOS' \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 60 test
 xcodebuild -project ThreeProxyManager.xcodeproj -scheme ThreeProxyManager -configuration Release build
+./Scripts/make-dmg.sh   # Release + DMG в dist/, версия датой, номер сборки = число коммитов
 ```
 
 Один scheme — `ThreeProxyManager`; таргеты `ThreeProxyManager` и `ThreeProxyManagerTests`.
@@ -18,7 +21,8 @@ macOS 14+, Swift 6 (strict concurrency), App Sandbox **выключен** — п
 внешний бинарь и пишет в `~/Library/LaunchAgents`, в песочнице это невозможно.
 
 Тесты — **Swift Testing** (`@Test` / `@Suite` / `#expect`), не XCTest. Имена тестов на русском.
-На момент последнего прогона: 24 теста в 4 сьютах, все зелёные.
+На момент последнего прогона: 68 тестов в 14 сьютах, все зелёные.
+Тестов с живыми сокетами нет намеренно — см. комментарий в `UpstreamHealthTests`.
 
 ## Структура
 
@@ -27,7 +31,8 @@ macOS 14+, Swift 6 (strict concurrency), App Sandbox **выключен** — п
 - `Config/` — `ConfigRenderer` (модель → текст `3proxy.cfg`), `ConfigParser` (текст → модель),
   `ConfigValidator` (предполётные проверки).
 - `Services/` — `ProfileStore` (persistence + оркестрация), `DaemonController`,
-  `LaunchAgentManager`, `PortProbe`, `LogTailer`, `BinaryLocator`, `AppPaths`, `Shell`.
+  `LaunchAgentManager`, `PortProbe`, `LogTailer`, `BinaryLocator`, `AppPaths`, `Shell`,
+  `ThreeProxyInstaller` (+`ProcessStream`), `BrowserLauncher`, `UpstreamProbe`, `GeoLookup`.
 - `State/AppState.swift` — общее наблюдаемое состояние.
 - `Views/` — 11 SwiftUI-вью, включая `MenuBarContentView` (иконка в строке меню).
 
@@ -48,12 +53,25 @@ macOS 14+, Swift 6 (strict concurrency), App Sandbox **выключен** — п
 - Статус = launchd-опрос раз в 4 с **плюс** реальный TCP-connect к порту; состояние
   «процесс жив, но порт не слушается» показывается отдельно.
 
+## Главная гарантия
+
+Наружу — **только** через апстрим-SOCKS. Если у сервиса нет ни одного `parent`,
+`ConfigRenderer` не пишет ни одного `allow` — только `deny *`. Иначе нельзя: `parent`
+в 3proxy лишь расширяет последнее `allow`, поэтому «разрешить, но только через прокси»
+одной директивой не выражается. По той же причине `auth none` не пишется никогда —
+при нём не работают ни ACL, ни `parent`. Это покрыто `FailClosedTests`; ломать нельзя.
+
 ## Чего приложение не делает
 
-Не устанавливает 3proxy — только находит бинарь (`BinaryLocator`) и управляет им.
+Профилей в интерфейсе нет: сценарий один — локальный прокси с апстримом. Модель профиля
+осталась, на ней держатся пути, метка LaunchAgent и round-trip конфига.
 
 ## Состояние
 
-Репозиторий не инициализирован (`git init` не делали). Проект живёт в
+Репозиторий на GitHub: `buckster12/ThreeProxyManager`, ветка `main`. Коммитим по фичам.
+Отложенное — в `docs/backlog/` (формат скилла backlog: закрытие задачи = `git rm` файла
+в том же коммите, что и фикс).
+
+Проект живёт в
 `~/Developer/ThreeProxyManager` — папка вне iCloud и вне TCC-защищённых `~/Documents`/`~/Desktop`
 (2026-09-23 переехал туда из `~/ThreeProxyManager`; захардкоженных путей в проекте нет).
