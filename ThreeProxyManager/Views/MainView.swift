@@ -4,6 +4,8 @@ import SwiftUI
 /// the right, daemon controls in the toolbar.
 struct MainView: View {
     @Bindable var state: AppState
+    @State private var showingInstaller = false
+    @State private var showingAddUpstream = false
 
     var body: some View {
         NavigationSplitView {
@@ -19,35 +21,53 @@ struct MainView: View {
             state.startPolling()
         }
         .onDisappear { state.stopPolling() }
+        .sheet(isPresented: $showingInstaller) {
+            InstallerView(model: state.installer)
+        }
+        .sheet(isPresented: $showingAddUpstream) {
+            AddUpstreamView(state: state)
+        }
     }
 
     @ViewBuilder
     private var detail: some View {
         if let index = state.profiles.firstIndex(where: { $0.id == state.selectedProfileID }) {
             VStack(spacing: 0) {
+                if state.needsBinary {
+                    missingBinaryBanner
+                }
                 if let notice = state.notice {
                     NoticeBanner(notice: notice) { state.notice = nil }
                 }
-                Picker("", selection: $state.selectedTab) {
-                    ForEach(AppState.Tab.allCases) { tab in
-                        Label(tab.title, systemImage: tab.symbolName).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-
-                Divider()
-
                 content(profileIndex: index)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
             .onChange(of: state.profiles) { _, _ in state.markProfilesChanged() }
         } else {
             ContentUnavailableView("Профиль не выбран", systemImage: "shippingbox",
                                    description: Text("Создайте профиль или выберите существующий."))
         }
+    }
+
+    /// Nothing in the app works without the daemon, so this sits above everything else until
+    /// a binary exists — and offers the one action that fixes it.
+    private var missingBinaryBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("3proxy не найден")
+                    .font(.callout.weight(.medium))
+                Text("Без него профиль можно редактировать, но не запускать.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Установить…") { showingInstaller = true }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.orange.opacity(0.12))
     }
 
     @ViewBuilder
@@ -82,15 +102,41 @@ struct MainView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        ToolbarItemGroup {
-            Picker("Режим запуска", selection: $state.runMode) {
-                ForEach(RunMode.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
+        // The tab switcher lives in the toolbar, not in the content: laid out inside the detail
+        // pane it lost its height to whatever tab was showing and disappeared entirely.
+        ToolbarItem(placement: .principal) {
+            Picker("", selection: $state.selectedTab) {
+                ForEach(AppState.Tab.allCases) { tab in
+                    Label(tab.title, systemImage: tab.symbolName).tag(tab)
                 }
             }
-            .frame(width: 210)
-            .help(state.runMode.explanation)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .disabled(state.selectedProfile == nil)
+        }
 
+        ToolbarItemGroup(placement: .navigation) {
+            Button {
+                showingAddUpstream = true
+            } label: {
+                Label("Добавить SOCKS5", systemImage: "plus.circle.fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .labelStyle(.titleAndIcon)
+            .disabled(state.upstreamTargetService == nil)
+            .help("Вставить строку user:pass@ip:port и добавить апстрим")
+
+            Button {
+                Task { await state.launchBrowser() }
+            } label: {
+                Label("Brave", systemImage: "network.badge.shield.half.filled")
+            }
+            .labelStyle(.titleAndIcon)
+            .disabled(state.braveLaunchTarget == nil)
+            .help(state.braveHelp)
+        }
+
+        ToolbarItemGroup {
             Button {
                 Task { await state.applyAndRestart() }
             } label: {
