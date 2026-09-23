@@ -81,7 +81,7 @@ struct DaemonStatus: Equatable, Sendable {
 @Observable
 final class DaemonController {
     private(set) var status = DaemonStatus()
-    var runMode: RunMode = .launchAgent
+    var runMode: RunMode = .foreground
 
     private let paths: AppPaths
     private let agents: LaunchAgentManager

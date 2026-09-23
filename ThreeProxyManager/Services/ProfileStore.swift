@@ -11,8 +11,9 @@ struct Preferences: Codable, Hashable, Sendable {
     var startAtLogin: Bool = true
     /// Write the config and restart the daemon as soon as an edit is made.
     var applyAutomatically: Bool = false
-    /// Remembered supervision mode.
-    var runMode: RunMode = .launchAgent
+    /// Remembered supervision mode. Defaults to the child process: it needs nothing installed
+    /// and leaves nothing behind. LaunchAgent is for keeping the proxy up after the app quits.
+    var runMode: RunMode = .foreground
     /// Make the launched browser resolve host names through the proxy instead of locally.
     /// Off means every lookup leaks around the tunnel, so it is on by default.
     var forceRemoteDNS: Bool = true
