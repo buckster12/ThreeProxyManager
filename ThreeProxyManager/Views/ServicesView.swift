@@ -14,28 +14,37 @@ struct ServicesView: View {
         }
     }
 
+    @ViewBuilder
     private var serviceList: some View {
         VStack(spacing: 0) {
-            List(selection: $state.selectedServiceID) {
-                ForEach($profile.services) { $service in
-                    ServiceRow(service: $service, isListening: isListening(service))
-                        .tag(service.id)
-                        .contextMenu {
-                            Button("Дублировать") { state.duplicateService(service) }
-                            Button("Удалить", role: .destructive) { state.deleteService(service) }
-                        }
-                }
-                .onMove { source, destination in
-                    profile.services.move(fromOffsets: source, toOffset: destination)
-                }
+            if profile.services.isEmpty {
+                EmptyStateView(title: "Нет сервисов", systemImage: "server.rack",
+                               message: "Добавьте HTTP-прокси или SOCKS5.")
+            } else {
+                serviceRows
             }
-            .overlay {
-                if profile.services.isEmpty {
-                    ContentUnavailableView("Нет сервисов", systemImage: "server.rack",
-                                           description: Text("Добавьте HTTP-прокси или SOCKS5."))
-                }
-            }
+            serviceListToolbar
+        }
+    }
 
+    private var serviceRows: some View {
+        List(selection: $state.selectedServiceID) {
+            ForEach($profile.services) { $service in
+                ServiceRow(service: $service, isListening: isListening(service))
+                    .tag(service.id)
+                    .contextMenu {
+                        Button("Дублировать") { state.duplicateService(service) }
+                        Button("Удалить", role: .destructive) { state.deleteService(service) }
+                    }
+            }
+            .onMove { source, destination in
+                profile.services.move(fromOffsets: source, toOffset: destination)
+            }
+        }
+    }
+
+    private var serviceListToolbar: some View {
+        VStack(spacing: 0) {
             Divider()
             HStack(spacing: 4) {
                 Menu {
@@ -78,8 +87,8 @@ struct ServicesView: View {
                 issues: state.issues.filter { $0.serviceID == profile.services[index].id }
             )
         } else {
-            ContentUnavailableView("Сервис не выбран", systemImage: "hand.point.left",
-                                   description: Text("Выберите сервис слева, чтобы изменить его настройки."))
+            EmptyStateView(title: "Сервис не выбран", systemImage: "hand.point.left",
+                           message: "Выберите сервис слева, чтобы изменить его настройки.")
         }
     }
 

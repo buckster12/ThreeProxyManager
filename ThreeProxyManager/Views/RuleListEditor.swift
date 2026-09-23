@@ -38,9 +38,9 @@ struct RuleListEditor: View {
             .frame(minHeight: 120, maxHeight: 180)
             .overlay {
                 if rules.isEmpty {
-                    ContentUnavailableView("Правил нет",
-                                           systemImage: "lock.open",
-                                           description: Text("Без allow-правила 3proxy запретит все запросы (кроме режима auth none)."))
+                    EmptyStateView(title: "Правил нет",
+                                   systemImage: "lock.open",
+                                   message: "Без allow-правила 3proxy запретит все запросы (кроме режима auth none).")
                 }
             }
 
