@@ -6,7 +6,7 @@ import SwiftUI
 /// an empty list behaves as `allow *`, a non-empty one gets an implicit `deny *` at the end,
 /// and the list is walked top to bottom.
 struct AccessRulesHelp: View {
-    @State private var isExpanded = true
+    @State private var isExpanded = false
 
     private struct Example: Identifiable {
         let id = UUID()

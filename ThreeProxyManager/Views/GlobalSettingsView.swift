@@ -8,26 +8,6 @@ struct GlobalSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                GroupBox("Профиль") {
-                    Form {
-                        TextField("Название", text: $profile.name)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Заметки")
-                                .foregroundStyle(.secondary)
-                            TextEditor(text: $profile.notes)
-                                .frame(minHeight: 44)
-                                .font(.body)
-                        }
-                        LabeledContent("Файл конфига") {
-                            Text(paths.configFile(for: profile).path(percentEncoded: false))
-                                .font(.system(.caption, design: .monospaced))
-                                .textSelection(.enabled)
-                        }
-                    }
-                    .formStyle(.grouped)
-                    .scrollContentBackground(.hidden)
-                }
-
                 GroupBox("DNS") {
                     Form {
                         NameserverEditor(nameservers: $profile.global.nameservers)
@@ -125,6 +105,8 @@ struct GlobalSettingsView: View {
                 }
             }
             .padding(16)
+            .frame(maxWidth: 720, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
