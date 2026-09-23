@@ -12,15 +12,25 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$ROOT/build/dmg"
 DIST="$ROOT/dist"
 
+# Версия — дата сборки, номер сборки — количество коммитов: оба растут монотонно и
+# восстанавливаются из репозитория, а не из ручного счётчика в project.pbxproj.
+VERSION="$(date +%Y.%m.%d)"
+if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  BUILD_NUMBER="$(git -C "$ROOT" rev-list --count HEAD)"
+else
+  BUILD_NUMBER="0"
+fi
+
 rm -rf "$BUILD"
 xcodebuild -project "$ROOT/ThreeProxyManager.xcodeproj" \
   -scheme ThreeProxyManager \
   -configuration Release \
   -derivedDataPath "$BUILD" \
+  MARKETING_VERSION="$VERSION" \
+  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
   build
 
 APP="$BUILD/Build/Products/Release/ThreeProxyManager.app"
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 
 if [[ -n "$IDENTITY" ]]; then
   # Отдельного .entitlements в проекте нет: App Sandbox выключен, ничего доп. не требуется.
@@ -34,13 +44,13 @@ cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 
 mkdir -p "$DIST"
-DMG="$DIST/ThreeProxyManager-$VERSION.dmg"
+DMG="$DIST/ThreeProxyManager-$VERSION-$BUILD_NUMBER.dmg"
 rm -f "$DMG"
-hdiutil create -volname "ThreeProxyManager $VERSION" \
+hdiutil create -volname "ThreeProxyManager $VERSION ($BUILD_NUMBER)" \
   -srcfolder "$STAGE" -ov -format UDZO -fs HFS+ "$DMG"
 
 if [[ -n "$IDENTITY" ]]; then
   codesign --force --sign "$IDENTITY" "$DMG"
 fi
 
-echo "Готово: $DMG"
+echo "Готово: $DMG (версия $VERSION, сборка $BUILD_NUMBER)"
