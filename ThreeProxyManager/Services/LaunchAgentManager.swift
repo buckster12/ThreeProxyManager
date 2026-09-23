@@ -42,6 +42,8 @@ struct LaunchAgentManager: Sendable {
             "WorkingDirectory": paths.root.path(percentEncoded: false),
         ]
         plist["EnvironmentVariables"] = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"]
+        // Тот же лимит дескрипторов, что и у дочернего процесса: иначе 3proxy занижает maxconn.
+        plist["SoftResourceLimits"] = ["NumberOfFiles": 8192]
         return try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
     }
 

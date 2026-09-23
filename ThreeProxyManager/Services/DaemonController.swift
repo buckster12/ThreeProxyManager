@@ -222,8 +222,12 @@ final class DaemonController {
     private func startChild(profile: ProxyProfile, binaryPath: String) throws {
         stopChild()
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: binaryPath)
-        process.arguments = [paths.configFile(for: profile).path(percentEncoded: false)]
+        // 3proxy ругается «current open file ulimits are too low» и режет maxconn: macOS даёт
+        // процессу 256 дескрипторов, а ему нужно ~400 на сервис. Поднять лимит можно только
+        // до exec, поэтому запуск идёт через sh.
+        let config = paths.configFile(for: profile).path(percentEncoded: false)
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "ulimit -n 8192 2>/dev/null; exec \"$0\" \"$1\"", binaryPath, config]
         process.currentDirectoryURL = paths.root
         let logURL = paths.stdoutFile(for: profile)
         if !FileManager.default.fileExists(atPath: logURL.path) {
