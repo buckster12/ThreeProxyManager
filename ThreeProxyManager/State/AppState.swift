@@ -324,6 +324,29 @@ final class AppState {
         return candidate
     }
 
+    // MARK: - Upstream proxies
+
+    /// Where a pasted upstream goes: the selected service, else the first SOCKS service, else
+    /// the first enabled one. Upstreams live on a service, so something has to own them.
+    var upstreamTargetService: ProxyService? {
+        if let selectedService { return selectedService }
+        guard let profile = selectedProfile else { return nil }
+        return profile.enabledServices.first { $0.kind == .socks } ?? profile.enabledServices.first
+    }
+
+    /// Appends pasted upstreams to one service and reports what happened.
+    func addUpstreams(_ parents: [ParentProxy], to serviceID: UUID) {
+        guard !parents.isEmpty,
+              var profile = selectedProfile,
+              let index = profile.services.firstIndex(where: { $0.id == serviceID })
+        else { return }
+        profile.services[index].parents.append(contentsOf: parents)
+        update(profile)
+        let label = profile.services[index].displayName
+        notice = Notice(kind: .success,
+                        text: "Добавлено апстримов: \(parents.count) — в «\(label)».")
+    }
+
     // MARK: - Daemon actions
 
     var canStart: Bool { resolvedBinaryPath != nil && selectedProfile != nil && !issues.hasErrors }
