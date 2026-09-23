@@ -79,3 +79,44 @@ struct BrowserLauncherTests {
         #expect(!arguments.contains { $0.hasPrefix("--host-resolver-rules") })
     }
 }
+
+@Suite("Метка окна Brave")
+struct BrowserMarkerTests {
+    private func makeDirectory() -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appending(path: "TPMBrowser-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    @Test("Стартовая страница называет прокси и сервис")
+    func startPageNamesTheRoute() throws {
+        let directory = makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var service = ProxyService.makeDefault(kind: .socks)
+        service.port = 1080
+        service.name = "Мой SOCKS"
+        let url = try #require(BrowserLauncher.writeStartPage(in: directory, service: service,
+                                                             remoteDNS: true))
+        let html = try String(contentsOf: url, encoding: .utf8)
+        #expect(html.contains("socks5://127.0.0.1:1080"))
+        #expect(html.contains("Мой SOCKS"))
+        #expect(html.contains("socks5+"))
+    }
+
+    @Test("Профиль браузера помечается именем и цветом только на первом запуске")
+    func seedsProfileOnce() throws {
+        let directory = makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        BrowserLauncher.seedProfile(at: directory)
+        let preferences = directory.appending(path: "Default/Preferences")
+        let first = try Data(contentsOf: preferences)
+        #expect(String(decoding: first, as: UTF8.self).contains("ThreeProxy"))
+
+        // Повторный запуск не должен затирать то, что пользователь настроил в браузере.
+        try Data("{\"profile\":{\"name\":\"изменено\"}}".utf8).write(to: preferences)
+        BrowserLauncher.seedProfile(at: directory)
+        let second = try String(contentsOf: preferences, encoding: .utf8)
+        #expect(second.contains("изменено"))
+    }
+}

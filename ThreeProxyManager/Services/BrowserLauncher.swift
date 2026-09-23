@@ -99,6 +99,58 @@ struct BrowserLauncher: Sendable {
             .joined(separator: " \\\n  ")
     }
 
+    /// Names and tints the browser profile so the window does not look like the user's normal one.
+    ///
+    /// Best effort: these are Chromium's own preference keys and Brave may ignore the colour,
+    /// which is why the start page below exists. Written only when the profile is new, so it
+    /// never overwrites anything the user changed later.
+    static func seedProfile(at directory: URL) {
+        let profile = directory.appending(path: "Default", directoryHint: .isDirectory)
+        let preferences = profile.appending(path: "Preferences")
+        guard !FileManager.default.fileExists(atPath: preferences.path(percentEncoded: false)) else { return }
+        try? FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
+
+        // 0xFF5EEAD4 as a signed 32-bit ARGB value — the teal from the app icon.
+        let seed: [String: Any] = [
+            "profile": ["name": "ThreeProxy"],
+            "browser": ["theme": ["user_color": -10557228]],
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: seed) else { return }
+        try? data.write(to: preferences)
+    }
+
+    /// Writes the page the browser opens on, naming the route this window takes.
+    ///
+    /// This is the marker that always shows: a themed window depends on Chromium internals,
+    /// a first tab does not.
+    static func writeStartPage(in directory: URL, service: ProxyService, remoteDNS: Bool) -> URL? {
+        let server = proxyServer(for: service) ?? "—"
+        let dns = remoteDNS
+            ? "через прокси (socks5+) — имена резолвит апстрим"
+            : "локально — запросы идут мимо туннеля"
+        let html = """
+        <!doctype html><html lang="ru"><head><meta charset="utf-8">
+        <title>Brave через ThreeProxyManager</title><style>
+        body{font:15px/1.6 -apple-system,system-ui,sans-serif;margin:0;min-height:100vh;
+        display:flex;align-items:center;justify-content:center;background:#11132e;color:#e7e9f5}
+        .card{max-width:34rem;padding:2rem 2.25rem;border-radius:14px;background:#1b1f4a;
+        border:1px solid #2e3570}
+        h1{margin:0 0 .5rem;font-size:1.25rem;color:#5eead4}
+        p{margin:.35rem 0;color:#b9bfe0}
+        code{font-family:ui-monospace,SFMono-Regular,monospace;color:#e7e9f5}
+        </style></head><body><div class="card">
+        <h1>Это окно идёт через ThreeProxyManager</h1>
+        <p>Прокси: <code>\(server)</code></p>
+        <p>Сервис: <code>\(service.displayName)</code></p>
+        <p>DNS: \(dns)</p>
+        <p>Профиль браузера отдельный — обычный Brave не затронут.</p>
+        </div></body></html>
+        """
+        let url = directory.appending(path: "start.html")
+        guard let data = html.data(using: .utf8), (try? data.write(to: url)) != nil else { return nil }
+        return url
+    }
+
     func launch(_ browser: Browser, service: ProxyService, forceRemoteDNS: Bool) async throws {
         guard let application = browser.installedURL else {
             throw BrowserLaunchError.notInstalled(browser.name)
@@ -112,13 +164,20 @@ struct BrowserLauncher: Sendable {
 
         let directory = paths.browserProfile(for: browser.bundleIdentifier)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        Self.seedProfile(at: directory)
+
+        var arguments = BrowserLauncher.command(for: service,
+                                                userDataDirectory: directory,
+                                                forceRemoteDNS: forceRemoteDNS)
+        if let start = Self.writeStartPage(in: directory, service: service,
+                                           remoteDNS: forceRemoteDNS && service.kind == .socks) {
+            arguments.append(start.absoluteString)
+        }
 
         let configuration = NSWorkspace.OpenConfiguration()
         // Without this an already-running Brave just gets a new window and drops the flags.
         configuration.createsNewApplicationInstance = true
-        configuration.arguments = BrowserLauncher.command(for: service,
-                                                          userDataDirectory: directory,
-                                                          forceRemoteDNS: forceRemoteDNS)
+        configuration.arguments = arguments
         do {
             _ = try await NSWorkspace.shared.openApplication(at: application,
                                                             configuration: configuration)
