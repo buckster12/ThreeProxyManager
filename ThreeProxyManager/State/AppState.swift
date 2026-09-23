@@ -347,6 +347,38 @@ final class AppState {
                         text: "Добавлено апстримов: \(parents.count) — в «\(label)».")
     }
 
+    // MARK: - Browser
+
+    /// The service Brave would be pointed at, or nil when there is nothing usable.
+    var braveLaunchTarget: ProxyService? {
+        guard Browser.brave.installedURL != nil, let profile = selectedProfile else { return nil }
+        return BrowserLauncher.preferredService(in: profile)
+    }
+
+    var braveHelp: String {
+        guard Browser.brave.installedURL != nil else { return "Brave не установлен." }
+        guard let service = braveLaunchTarget else {
+            return "Нет включённого HTTP- или SOCKS-сервиса для браузера."
+        }
+        return "Запустить Brave через \(service.displayName) (\(service.listenDescription)) в отдельном профиле."
+    }
+
+    func launchBrowser(_ browser: Browser = .brave) async {
+        guard let profile = selectedProfile else { return }
+        guard let service = BrowserLauncher.preferredService(in: profile) else {
+            notice = Notice(kind: .failure, text: BrowserLaunchError.noUsableService.localizedDescription)
+            return
+        }
+        do {
+            try await BrowserLauncher(paths: paths).launch(browser, service: service,
+                                                           forceRemoteDNS: preferences.forceRemoteDNS)
+            notice = Notice(kind: .success,
+                            text: "\(browser.name) запущен через \(service.displayName) (\(service.listenDescription)).")
+        } catch {
+            notice = Notice(kind: .failure, text: error.localizedDescription)
+        }
+    }
+
     // MARK: - Daemon actions
 
     var canStart: Bool { resolvedBinaryPath != nil && selectedProfile != nil && !issues.hasErrors }

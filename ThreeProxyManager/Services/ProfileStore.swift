@@ -13,6 +13,9 @@ struct Preferences: Codable, Hashable, Sendable {
     var applyAutomatically: Bool = false
     /// Remembered supervision mode.
     var runMode: RunMode = .launchAgent
+    /// Make the launched browser resolve host names through the proxy instead of locally.
+    /// Off means every lookup leaks around the tunnel, so it is on by default.
+    var forceRemoteDNS: Bool = true
 }
 
 /// Reads and writes `profiles.json` / `preferences.json`.
