@@ -18,8 +18,9 @@ struct ConfigPreviewView: View {
                     NSPasteboard.general.setString(state.renderedConfig, forType: .string)
                     state.notice = .init(kind: .success, text: "Конфиг скопирован в буфер обмена.")
                 } label: {
-                    Label("Скопировать", systemImage: "doc.on.doc")
+                    Label("Копировать всё", systemImage: "doc.on.doc")
                 }
+                .help("Скопировать конфиг целиком в буфер обмена")
                 Button {
                     guard let url = state.configURL else { return }
                     NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -40,16 +41,7 @@ struct ConfigPreviewView: View {
 
             Divider()
 
-            ScrollView([.vertical, .horizontal]) {
-                Text(state.renderedConfig)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .padding(12)
-                    // Без maxHeight текст висит по центру пустой области, а не начинается
-                    // сверху слева, как ожидается от файла.
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
-            .background(Color(nsColor: .textBackgroundColor))
+            CodeTextView(text: state.renderedConfig)
         }
     }
 
@@ -150,25 +142,7 @@ struct LogView: View {
                                systemImage: "doc.questionmark",
                                message: message + emptyLogHint)
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 1) {
-                            ForEach(Array(state.tailer.lines.enumerated()), id: \.offset) { index, line in
-                                Text(line.isEmpty ? " " : line)
-                                    .font(.system(.caption, design: .monospaced))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .id(index)
-                            }
-                        }
-                        .padding(12)
-                    }
-                    .background(Color(nsColor: .textBackgroundColor))
-                    .onChange(of: state.tailer.lines.count) { _, count in
-                        guard count > 0 else { return }
-                        proxy.scrollTo(count - 1, anchor: .bottom)
-                    }
-                }
+                CodeTextView(text: state.tailer.lines.joined(separator: "\n"), followsTail: true)
             }
         }
         .onAppear { follow() }
