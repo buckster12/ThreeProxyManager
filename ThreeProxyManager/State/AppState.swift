@@ -75,6 +75,8 @@ final class AppState {
     let tailer = LogTailer()
     let installer: InstallerModel
     let upstreams = UpstreamsModel()
+    let stubResolver = StubResolver()
+    let diagnostics = DiagnosticsModel()
     let paths: AppPaths
     private let store: ProfileStore
     private let validator = ConfigValidator()
@@ -154,7 +156,36 @@ final class AppState {
 
     var renderedConfig: String {
         guard let profile = selectedProfile else { return "" }
-        return store.renderedConfig(for: profile)
+        return store.renderedConfig(for: profile, nameserverOverride: activeNameserverOverride)
+    }
+
+    /// Address of the local stub to write as `nserver`, or nil to keep the profile's own.
+    ///
+    /// Three things have to line up: the user wants it, the listener is up, and every
+    /// upstream in use resolves remotely. The last one is not a preference — with a plain
+    /// `socks5` parent 3proxy connects to the address it resolved, so a placeholder would
+    /// break every request.
+    var activeNameserverOverride: String? {
+        guard preferences.keepsDNSLocal,
+              let profile = selectedProfile,
+              profile.upstreamsResolveRemotely
+        else { return nil }
+        return stubResolver.nameserver
+    }
+
+    /// Why the stub is not in use, when the user asked for it — worth saying out loud,
+    /// because the difference is invisible in the UI and visible only in a packet capture.
+    var dnsLeakWarning: String? {
+        guard preferences.keepsDNSLocal, let profile = selectedProfile else { return nil }
+        if !profile.upstreamsResolveRemotely {
+            return "Апстрим не резолвит имена на своей стороне (тип без «+»), поэтому имена "
+                + "приходится резолвить здесь и они уходят в открытый DNS."
+        }
+        if stubResolver.nameserver == nil {
+            return "Локальный резолвер не поднялся"
+                + (stubResolver.lastError.map { ": \($0)" } ?? "") + " — имена уходят в открытый DNS."
+        }
+        return nil
     }
 
     /// True when the running daemon was given a config that no longer matches the profile.
@@ -192,6 +223,7 @@ final class AppState {
         } ?? profiles.first?.id
         selectedServiceID = selectedProfile?.services.first?.id
         normalizeSelectedTab()
+        stubResolver.start()
         refreshBinary()
     }
 
@@ -440,6 +472,45 @@ final class AppState {
         }
     }
 
+    // MARK: - Diagnostics
+
+    func runDiagnostics() async {
+        // The basic-mode user has no password unless they set one, and the probe needs it to
+        // get past `auth strong` exactly as the browser would.
+        let credentials = selectedService.map(\.requiresCredentials) == true
+            ? selectedProfile?.enabledUsers.first.map { (user: $0.username, password: $0.secret) }
+            : nil
+        await diagnostics.run(.init(
+            binaryPath: resolvedBinaryPath,
+            isDaemonRunning: controller.status.isRunning,
+            listeningPorts: controller.status.listeningPorts,
+            isConfigStale: isConfigStale,
+            service: upstreamTargetService,
+            proxyCredentials: credentials,
+            nameserverIsLocal: activeNameserverOverride != nil,
+            dnsWarning: dnsLeakWarning
+        ))
+    }
+
+    /// Plain-text report, for pasting into a message from the machine where it broke.
+    var diagnosticsReport: String {
+        var lines = ["ThreeProxyManager — диагностика"]
+        if let summary = diagnostics.summary { lines.append(summary) }
+        lines.append("")
+        for step in diagnostics.steps {
+            let mark: String
+            switch step.outcome {
+            case .ok: mark = "[ок]"
+            case .warning: mark = "[!]"
+            case .failed: mark = "[×]"
+            case .skipped: mark = "[–]"
+            }
+            lines.append("\(mark) \(step.title): \(step.outcome.detail)")
+            if let advice = step.advice { lines.append("      \(advice)") }
+        }
+        return lines.joined(separator: "\n")
+    }
+
     // MARK: - Daemon actions
 
     var canStart: Bool { resolvedBinaryPath != nil && selectedProfile != nil && !issues.hasErrors }
@@ -454,7 +525,8 @@ final class AppState {
         }
         do {
             touchTimestamp()
-            let url = try store.writeConfig(for: selectedProfile ?? profile)
+            let url = try store.writeConfig(for: selectedProfile ?? profile,
+                                            nameserverOverride: activeNameserverOverride)
             if !silent {
                 notice = Notice(kind: .success, text: "Конфиг записан: \(url.path(percentEncoded: false))")
             }

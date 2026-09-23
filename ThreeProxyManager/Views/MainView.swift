@@ -164,7 +164,10 @@ struct MainView: View {
         // Управление демоном — по центру. У правого края «Запустить» стояло вплотную к
         // индикатору состояния, и кнопка с индикатором сливались в одно пятно.
         ToolbarItem(placement: .principal) {
-            HStack(spacing: 8) {
+            // Разделитель и широкий зазор намеренно: «Применить» перезапускает демон и
+            // обрывает открытые соединения, так что промахнуться мимо «Остановить» в неё
+            // не должно быть легко.
+            HStack(spacing: 14) {
                 Button {
                     Task { await state.toggleRunning() }
                 } label: {
@@ -182,6 +185,9 @@ struct MainView: View {
                 .tint(state.controller.status.isRunning ? .red : .green)
                 .disabled(!state.canStart && !state.controller.status.isRunning)
                 .help(state.controller.status.isRunning ? "Остановить 3proxy" : "Запустить 3proxy")
+
+                Divider()
+                    .frame(height: 22)
 
                 Button {
                     Task { await state.applyAndRestart() }

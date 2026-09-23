@@ -69,6 +69,17 @@ struct ProxyProfile: Codable, Identifiable, Hashable, Sendable {
         }
     }
 
+    /// True when every upstream actually in use resolves names on its own side.
+    ///
+    /// The gate for ``StubResolver``: 3proxy throws the resolved address away only for a
+    /// `+` parent. For a plain `socks5` it connects to that address, so a placeholder answer
+    /// would send traffic nowhere. A service with no upstream at all renders as `deny *` and
+    /// has no say either way.
+    var upstreamsResolveRemotely: Bool {
+        let inUse = enabledServices.compactMap(\.activeParent)
+        return !inUse.isEmpty && inUse.allSatisfy { $0.kind.resolvesRemotely }
+    }
+
     /// Keeps one service and drops the rest — the way out of a profile that carries more
     /// proxies than the single supported scenario needs.
     mutating func keepOnlyService(at index: Int) {

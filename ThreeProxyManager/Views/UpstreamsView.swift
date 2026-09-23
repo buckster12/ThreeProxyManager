@@ -9,6 +9,7 @@ struct UpstreamsView: View {
     @Bindable var upstreams: UpstreamsModel
 
     @State private var showingAdd = false
+    @State private var showingDiagnostics = false
 
     private var serviceIndex: Int? {
         guard let id = state.upstreamTargetService?.id else { return nil }
@@ -55,6 +56,9 @@ struct UpstreamsView: View {
         .sheet(isPresented: $showingAdd) {
             AddUpstreamView(state: state)
         }
+        .sheet(isPresented: $showingDiagnostics) {
+            DiagnosticsView(state: state)
+        }
     }
 
     /// A profile carrying more than one service is the shape that silently breaks the
@@ -100,6 +104,12 @@ struct UpstreamsView: View {
                     Label("Удалить мёртвые", systemImage: "trash")
                 }
                 .disabled(deadIdentifiers.isEmpty)
+                Button {
+                    showingDiagnostics = true
+                } label: {
+                    Label("Диагностика", systemImage: "stethoscope")
+                }
+                .help("Проверить всю цепочку и сказать, на каком звене она рвётся")
                 Spacer()
                 if upstreams.isCheckingAll {
                     ProgressView().controlSize(.small)

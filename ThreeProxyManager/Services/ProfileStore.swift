@@ -30,6 +30,9 @@ struct Preferences: Codable, Hashable, Sendable {
     /// promise of the app is «наружу только через апстрим», and this is the one page that
     /// checks it — address, DNS and WebRTC at once.
     var opensLeakTestOnLaunch: Bool = true
+    /// Answer 3proxy's name lookups locally instead of letting them out. On by default:
+    /// the query leaks every visited hostname and its answer is discarded anyway.
+    var keepsDNSLocal: Bool = true
 }
 
 /// Reads and writes `profiles.json` / `preferences.json`.
@@ -83,22 +86,22 @@ struct ProfileStore: Sendable {
 
     /// Renders the profile and writes its `3proxy.cfg`, returning the path written.
     @discardableResult
-    func writeConfig(for profile: ProxyProfile) throws -> URL {
+    func writeConfig(for profile: ProxyProfile, nameserverOverride: String? = nil) throws -> URL {
         try paths.ensureDirectories()
         let renderer = ConfigRenderer(paths: .init(
             logFile: paths.logFile(for: profile).path(percentEncoded: false),
             pidFile: paths.pidFile(for: profile).path(percentEncoded: false)
-        ))
+        ), nameserverOverride: nameserverOverride)
         let url = paths.configFile(for: profile)
         try writePrivately(Data(renderer.render(profile).utf8), to: url)
         return url
     }
 
-    func renderedConfig(for profile: ProxyProfile) -> String {
+    func renderedConfig(for profile: ProxyProfile, nameserverOverride: String? = nil) -> String {
         ConfigRenderer(paths: .init(
             logFile: paths.logFile(for: profile).path(percentEncoded: false),
             pidFile: paths.pidFile(for: profile).path(percentEncoded: false)
-        )).render(profile)
+        ), nameserverOverride: nameserverOverride).render(profile)
     }
 
     private func writePrivately(_ data: Data, to url: URL) throws {

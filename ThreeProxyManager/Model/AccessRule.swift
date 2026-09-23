@@ -61,6 +61,10 @@ struct ParentProxy: Codable, Identifiable, Hashable, Sendable {
 
         var id: String { rawValue }
         var displayName: String { rawValue }
+
+        /// The `+` forms hand the host name to the upstream instead of resolving it here —
+        /// 3proxy's spelling of what SOCKS clients call `socks5h`.
+        var resolvesRemotely: Bool { rawValue.hasSuffix("+") }
     }
 
     var id: UUID = UUID()

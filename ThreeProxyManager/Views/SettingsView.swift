@@ -148,6 +148,26 @@ struct SettingsView: View {
             }
 
             Section {
+                Toggle("Не выпускать DNS наружу", isOn: $state.preferences.keepsDNSLocal)
+                if let warning = state.dnsLeakWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let nameserver = state.activeNameserverOverride {
+                    LabeledContent("Локальный резолвер") {
+                        Text(nameserver)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } footer: {
+                Text("3proxy резолвит каждое имя сам, даже когда отдаёт его апстриму, и валит запрос, если резолв не удался — ответ при этом выбрасывается. То есть каждый посещённый хост уходит в открытый DNS с вашего реального адреса без всякой пользы. С этой галочкой на запрос отвечает встроенная заглушка, а имена по-прежнему резолвит апстрим. Работает только с апстримами типа «socks5+»: без плюса 3proxy пошёл бы по подставному адресу.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
                 Toggle("DNS через прокси", isOn: $state.preferences.forceRemoteDNS)
             } footer: {
                 Text("Chromium резолвит имена сам даже с SOCKS-прокси. Без этой галочки каждый запрос имени уходит мимо туннеля.")
