@@ -142,7 +142,8 @@ struct LogView: View {
                                systemImage: "doc.questionmark",
                                message: message + emptyLogHint)
             } else {
-                CodeTextView(text: state.tailer.lines.joined(separator: "\n"), followsTail: true)
+                CodeTextView(text: state.tailer.lines.joined(separator: "\n"),
+                             followsTail: true, colorizesLog: true)
             }
         }
         .onAppear { follow() }
