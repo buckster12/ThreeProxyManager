@@ -63,6 +63,7 @@ final class AppState {
 
     let controller: DaemonController
     let tailer = LogTailer()
+    let installer: InstallerModel
     let paths: AppPaths
     private let store: ProfileStore
     private let validator = ConfigValidator()
@@ -72,11 +73,24 @@ final class AppState {
     var resolvedBinaryPath: String?
     var binaryVersion: String?
 
+    /// True when nothing on this machine provides 3proxy — the state the install sheet exists for.
+    var needsBinary: Bool { resolvedBinaryPath == nil }
+
     init(paths: AppPaths = .shared) {
         self.paths = paths
         self.store = ProfileStore(paths: paths)
         self.controller = DaemonController(paths: paths)
+        self.installer = InstallerModel(paths: paths)
         load()
+        installer.onInstalled = { [weak self] path in
+            guard let self else { return }
+            // The managed build is found by autodetection, so an override left over from a
+            // previous manual install would keep shadowing it.
+            preferences.binaryPathOverride = ""
+            refreshBinary()
+            persistNow()
+            notice = Notice(kind: .success, text: "3proxy собран и установлен: \(path)")
+        }
     }
 
     // MARK: - Derived
@@ -191,7 +205,8 @@ final class AppState {
 
     func refreshBinary() {
         resolvedBinaryPath = BinaryLocator.resolve(
-            override: preferences.binaryPathOverride.isEmpty ? nil : preferences.binaryPathOverride
+            override: preferences.binaryPathOverride.isEmpty ? nil : preferences.binaryPathOverride,
+            paths: paths
         )
         guard let path = resolvedBinaryPath else {
             binaryVersion = nil

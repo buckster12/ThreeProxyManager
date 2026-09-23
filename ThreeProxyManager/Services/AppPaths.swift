@@ -20,11 +20,60 @@ struct AppPaths: Sendable {
     var profilesFile: URL { root.appending(path: "profiles.json") }
     var preferencesFile: URL { root.appending(path: "preferences.json") }
     var configsDirectory: URL { root.appending(path: "configs", directoryHint: .isDirectory) }
+    /// Root of the 3proxy builds the app made itself.
+    var toolsDirectory: URL { root.appending(path: "tools", directoryHint: .isDirectory) }
+    /// One subdirectory per installed version, so an upgrade never overwrites a working build.
+    var toolVersionsDirectory: URL { toolsDirectory.appending(path: "versions", directoryHint: .isDirectory) }
     var logsDirectory: URL { root.appending(path: "logs", directoryHint: .isDirectory) }
     var runDirectory: URL { root.appending(path: "run", directoryHint: .isDirectory) }
 
     var launchAgentsDirectory: URL {
         URL(fileURLWithPath: NSHomeDirectory()).appending(path: "Library/LaunchAgents", directoryHint: .isDirectory)
+    }
+
+    /// Each launched browser gets its own profile directory: Chromium only applies proxy
+    /// flags when it starts a fresh instance, and the user's real profile stays untouched.
+    var browserProfilesDirectory: URL {
+        root.appending(path: "browsers", directoryHint: .isDirectory)
+    }
+
+    func browserProfile(for bundleIdentifier: String) -> URL {
+        browserProfilesDirectory.appending(path: bundleIdentifier, directoryHint: .isDirectory)
+    }
+
+    func toolVersionDirectory(_ version: String) -> URL {
+        toolVersionsDirectory.appending(path: version, directoryHint: .isDirectory)
+    }
+
+    /// Where a managed build of `version` keeps its executable.
+    func managedBinary(version: String) -> URL {
+        toolVersionDirectory(version).appending(path: "bin/3proxy")
+    }
+
+    /// Where a managed build of `version` keeps its `*.ld.so` plugins, if any were installed.
+    func managedPluginsDirectory(version: String) -> URL {
+        toolVersionDirectory(version).appending(path: "lib", directoryHint: .isDirectory)
+    }
+
+    /// Versions with a usable executable, newest first. Read off the file system rather than
+    /// a manifest, so a half-removed install cannot make the app point at a missing binary.
+    var installedToolVersions: [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: toolVersionsDirectory.path)) ?? []
+        return names
+            .filter { FileManager.default.isExecutableFile(atPath: managedBinary(version: $0).path) }
+            .sorted { AppPaths.isVersion($0, newerThan: $1) }
+    }
+
+    /// Numeric component-wise compare, so 0.9.10 sorts above 0.9.5.
+    static func isVersion(_ lhs: String, newerThan rhs: String) -> Bool {
+        let left = lhs.split(separator: ".").map { Int($0) ?? 0 }
+        let right = rhs.split(separator: ".").map { Int($0) ?? 0 }
+        for index in 0..<max(left.count, right.count) {
+            let a = index < left.count ? left[index] : 0
+            let b = index < right.count ? right[index] : 0
+            if a != b { return a > b }
+        }
+        return lhs > rhs
     }
 
     func configFile(for profile: ProxyProfile) -> URL {
@@ -53,7 +102,7 @@ struct AppPaths: Sendable {
 
     /// Creates the directory tree. Called before every write; cheap and idempotent.
     func ensureDirectories() throws {
-        for url in [root, configsDirectory, logsDirectory, runDirectory] {
+        for url in [root, configsDirectory, logsDirectory, runDirectory, toolsDirectory, toolVersionsDirectory] {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         }
     }

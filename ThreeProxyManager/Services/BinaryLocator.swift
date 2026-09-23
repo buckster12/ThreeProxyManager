@@ -14,14 +14,28 @@ struct BinaryLocator: Sendable {
         "/usr/sbin/3proxy",
     ]
 
-    /// Returns the first usable path: the override if it works, then the known locations,
-    /// then whatever `PATH` resolves.
-    static func resolve(override: String?) -> String? {
+    /// Returns the first usable path: the override if it works, then a build the app made
+    /// itself, then the known locations, then whatever `PATH` resolves.
+    ///
+    /// The managed build wins over `/usr/local/bin` on purpose — it is the one the app knows
+    /// the provenance of, and the one an in-app update replaces.
+    static func resolve(override: String?, paths: AppPaths = .shared) -> String? {
         if let override, !override.trimmed.isEmpty {
             return isExecutable(override.trimmed) ? override.trimmed : nil
         }
+        if let managed = managedPath(paths: paths) { return managed }
         if let known = candidates.first(where: isExecutable) { return known }
         return resolveFromPath()
+    }
+
+    /// Newest managed build, as an absolute real path — LaunchAgent plists carry it verbatim
+    /// and launchd resolves nothing for us.
+    static func managedPath(paths: AppPaths = .shared) -> String? {
+        for version in paths.installedToolVersions {
+            let path = paths.managedBinary(version: version).path(percentEncoded: false)
+            if isExecutable(path) { return path }
+        }
+        return nil
     }
 
     static func isExecutable(_ path: String) -> Bool {

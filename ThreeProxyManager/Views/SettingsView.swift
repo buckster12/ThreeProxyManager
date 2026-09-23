@@ -4,6 +4,7 @@ import SwiftUI
 /// App-wide preferences: where 3proxy lives and how it should be supervised.
 struct SettingsView: View {
     @Bindable var state: AppState
+    @State private var showingInstaller = false
 
     var body: some View {
         TabView {
@@ -39,12 +40,17 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Button("Проверить снова") {
-                    state.refreshBinary()
-                    state.persistNow()
+                HStack {
+                    Button("Проверить снова") {
+                        state.refreshBinary()
+                        state.persistNow()
+                    }
+                    Button(state.needsBinary ? "Установить 3proxy…" : "Собрать 3proxy \(ThreeProxySource.pinned.version)…") {
+                        showingInstaller = true
+                    }
                 }
             } footer: {
-                Text("Homebrew больше не поставляет формулу 3proxy, поэтому путь чаще всего приходится указывать вручную — например /usr/local/3proxy/bin/3proxy после сборки из исходников.")
+                Text("Homebrew больше не поставляет формулу 3proxy, а готовых сборок под macOS апстрим не публикует. Приложение умеет собрать его само — из закреплённой версии исходников с проверкой SHA-256 — и положить в свой каталог. Путь можно указать и вручную, если 3proxy уже стоит в системе.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -52,6 +58,9 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .onChange(of: state.preferences.binaryPathOverride) { _, _ in
             state.refreshBinary()
+        }
+        .sheet(isPresented: $showingInstaller) {
+            InstallerView(model: state.installer)
         }
     }
 
