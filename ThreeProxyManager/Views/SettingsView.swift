@@ -56,10 +56,24 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+
+            Section {
+                Toggle("Экспертный режим", isOn: $state.preferences.isExpertMode)
+            } header: {
+                Text("Интерфейс")
+            } footer: {
+                Text("Открывает разделы «Сервисы», «Доступ», «Общие» и «Конфиг» — полный набор директив 3proxy. Без него остаются апстримы с настройками локального прокси и лог: для сценария «браузер через SOCKS» этого достаточно, а неверное значение в остальном тихо ломает туннель.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .onChange(of: state.preferences.binaryPathOverride) { _, _ in
             state.refreshBinary()
+        }
+        .onChange(of: state.preferences.isExpertMode) { _, _ in
+            state.normalizeSelectedTab()
+            state.persistNow()
         }
         .sheet(isPresented: $showingInstaller) {
             InstallerView(model: state.installer)

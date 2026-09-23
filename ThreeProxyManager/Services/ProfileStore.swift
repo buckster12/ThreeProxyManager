@@ -19,6 +19,10 @@ struct Preferences: Codable, Hashable, Sendable {
     /// Make the launched browser resolve host names through the proxy instead of locally.
     /// Off means every lookup leaks around the tunnel, so it is on by default.
     var forceRemoteDNS: Bool = true
+    /// Show the full 3proxy surface: per-service editor, ACLs, global directives, config
+    /// preview. Off — the default — leaves only the upstream list and the log, because the
+    /// one scenario this app exists for needs nothing else.
+    var isExpertMode: Bool = false
 }
 
 /// Reads and writes `profiles.json` / `preferences.json`.

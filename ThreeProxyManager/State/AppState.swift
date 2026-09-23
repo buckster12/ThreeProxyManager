@@ -37,6 +37,16 @@ final class AppState {
             case .log: "list.bullet.rectangle"
             }
         }
+
+        /// Hidden unless «экспертный режим» is on: these tabs expose raw 3proxy directives
+        /// where a wrong value silently breaks the tunnel. The basics they hide are on the
+        /// upstream tab instead — see ``LocalProxyCard``.
+        var isExpertOnly: Bool {
+            switch self {
+            case .upstreams, .log: false
+            case .services, .access, .global, .config: true
+            }
+        }
     }
 
     /// A transient message shown in the banner under the toolbar.
@@ -126,6 +136,17 @@ final class AppState {
         }
     }
 
+    /// Tabs the sidebar shows in the current mode.
+    var visibleTabs: [Tab] {
+        preferences.isExpertMode ? Tab.allCases : Tab.allCases.filter { !$0.isExpertOnly }
+    }
+
+    /// Keeps the sidebar selection on a tab that still exists after the mode changes.
+    func normalizeSelectedTab() {
+        guard !visibleTabs.contains(selectedTab) else { return }
+        selectedTab = .upstreams
+    }
+
     var issues: [ValidationIssue] {
         guard let profile = selectedProfile else { return [] }
         return validator.validate(profile, binaryPath: resolvedBinaryPath)
@@ -159,6 +180,7 @@ final class AppState {
             profiles.contains { $0.id == id } ? id : nil
         } ?? profiles.first?.id
         selectedServiceID = selectedProfile?.services.first?.id
+        normalizeSelectedTab()
         refreshBinary()
     }
 

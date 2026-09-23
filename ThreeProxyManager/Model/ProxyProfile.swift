@@ -30,6 +30,45 @@ struct ProxyProfile: Codable, Identifiable, Hashable, Sendable {
         users.filter { $0.isEnabled && !$0.username.trimmed.isEmpty }
     }
 
+    /// Turns password authentication on or off for one service, rewriting its ACL to match.
+    ///
+    /// The method and the rule have to move together: `strong` matches user names while
+    /// `iponly` matches addresses, so a rule written for one never matches the other.
+    /// Flipping only the method would leave a service that authenticates nobody — or one
+    /// whose every request is denied.
+    mutating func setRequiresCredentials(_ required: Bool, forServiceAt index: Int,
+                                         defaultUsername: String = "proxy") {
+        guard services.indices.contains(index) else { return }
+        if required {
+            // Never discard what an imported profile brought along: the first user is
+            // reused and only made usable, not replaced.
+            if users.isEmpty {
+                users = [ProxyUser(username: defaultUsername, kind: .plain, secret: "")]
+            }
+            if users[0].username.trimmed.isEmpty { users[0].username = defaultUsername }
+            users[0].isEnabled = true
+            services[index].authMethods = [.strong]
+            services[index].rules = [AccessRule(action: .allow, users: users[0].username)]
+        } else {
+            services[index].authMethods = [.iponly]
+            services[index].rules = [AccessRule(action: .allow, sources: "127.0.0.1")]
+        }
+    }
+
+    /// Renames the single basic-mode user and follows the rename into the ACLs that name it.
+    mutating func renameBasicUser(to newName: String) {
+        guard !users.isEmpty else { return }
+        let old = users[0].username.trimmed
+        users[0].username = newName
+        guard !old.isEmpty else { return }
+        for serviceIndex in services.indices {
+            for ruleIndex in services[serviceIndex].rules.indices
+            where services[serviceIndex].rules[ruleIndex].users.trimmed == old {
+                services[serviceIndex].rules[ruleIndex].users = newName
+            }
+        }
+    }
+
     /// A ready-to-run profile: one local HTTP proxy, one SOCKS5, no authentication.
     static func starter() -> ProxyProfile {
         var profile = ProxyProfile()

@@ -21,6 +21,21 @@ struct UpstreamsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // In normal mode this tab is the whole setup: the local listener has no tab of
+            // its own, so its essentials sit above the upstreams that serve it.
+            if !state.preferences.isExpertMode, let index = serviceIndex {
+                VStack(alignment: .leading, spacing: 6) {
+                    LocalProxyCard(profile: $profile, serviceIndex: index)
+                    if profile.enabledServices.count > 1 {
+                        Text("В профиле включено сервисов: \(profile.enabledServices.count). Здесь настраивается только «\(profile.services[index].displayName)» — остальные видны в экспертном режиме.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(12)
+                Divider()
+            }
             toolbar
             Divider()
             if parents.isEmpty {

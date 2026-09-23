@@ -12,7 +12,7 @@ struct ProfileSidebar: View {
     var body: some View {
         List(selection: $state.selectedTab) {
             Section("Разделы") {
-                ForEach(AppState.Tab.allCases) { tab in
+                ForEach(state.visibleTabs) { tab in
                     Label(tab.title, systemImage: tab.symbolName)
                         .tag(tab)
                 }
