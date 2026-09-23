@@ -97,6 +97,10 @@ final class DaemonController {
 
     func start(profile: ProxyProfile, binaryPath: String, preferences: Preferences) async throws {
         status.phase = .starting
+        // Предыдущий сеанс приложения мог оставить работающий 3proxy: он держит порт и
+        // продолжает отдавать старый конфиг, а приложение о нём не знает. Тогда новый
+        // процесс не занимает порт, статус врёт, и трафик идёт по старым правилам.
+        await killOrphans(for: profile)
         do {
             switch runMode {
             case .launchAgent:
@@ -147,6 +151,7 @@ final class DaemonController {
         case .foreground:
             stopChild()
         }
+        await killOrphans(for: profile)
         try? await Task.sleep(for: .milliseconds(250))
         await refresh(profile: profile)
     }
@@ -160,6 +165,27 @@ final class DaemonController {
     func forget(profile: ProxyProfile) async {
         if childProfileID == profile.id { stopChild() }
         await agents.uninstall(profile: profile)
+    }
+
+    /// Kills any 3proxy still running against this profile's config file.
+    ///
+    /// Matched by the config path in the command line: that is what uniquely identifies
+    /// *our* daemon, as opposed to a 3proxy the user runs for their own reasons.
+    private func killOrphans(for profile: ProxyProfile) async {
+        let config = paths.configFile(for: profile).path(percentEncoded: false)
+        guard case .success(let found) = await Shell.run("/usr/bin/pgrep", ["-f", config], timeout: 5),
+              found.succeeded
+        else { return }
+
+        let pids = found.standardOutput
+            .split(whereSeparator: \.isNewline)
+            .compactMap { Int32(String($0).trimmed) }
+            .filter { $0 > 0 && $0 != ProcessInfo.processInfo.processIdentifier }
+        guard !pids.isEmpty else { return }
+
+        for pid in pids { kill(pid, SIGTERM) }
+        try? await Task.sleep(for: .milliseconds(300))
+        for pid in pids { kill(pid, SIGKILL) }
     }
 
     // MARK: - Status
