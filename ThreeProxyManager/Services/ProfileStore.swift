@@ -26,6 +26,10 @@ struct Preferences: Codable, Hashable, Sendable {
     /// Whether the local proxy card on the upstream tab is open. Closed by default: it is
     /// set once and then only takes room from the list the user actually works in.
     var showsLocalProxyCard: Bool = false
+    /// Open a leak-test page in a second tab on every launch. On by default: the whole
+    /// promise of the app is «наружу только через апстрим», and this is the one page that
+    /// checks it — address, DNS and WebRTC at once.
+    var opensLeakTestOnLaunch: Bool = true
 }
 
 /// Reads and writes `profiles.json` / `preferences.json`.

@@ -188,8 +188,13 @@ struct BrowserLauncher: Sendable {
         return url
     }
 
+    /// Page opened alongside the start page to verify the tunnel: it reports the visible
+    /// address, the DNS servers the request arrived with, and what WebRTC gives away — the
+    /// three things this app claims to control.
+    static let leakTestURL = "https://ipleak.net/"
+
     func launch(_ browser: Browser, service: ProxyService, forceRemoteDNS: Bool,
-                clearsData: Bool) async throws {
+                clearsData: Bool, opensLeakTest: Bool = false) async throws {
         guard let application = browser.installedURL else {
             throw BrowserLaunchError.notInstalled(browser.name)
         }
@@ -213,6 +218,11 @@ struct BrowserLauncher: Sendable {
         if let start = Self.writeStartPage(in: directory, service: service,
                                            remoteDNS: forceRemoteDNS && service.kind == .socks) {
             arguments.append(start.absoluteString)
+        }
+        // Second tab, not the first: the start page is the marker that says which route this
+        // window takes, and losing it would make a proxied window indistinguishable.
+        if opensLeakTest {
+            arguments.append(Self.leakTestURL)
         }
 
         let configuration = NSWorkspace.OpenConfiguration()

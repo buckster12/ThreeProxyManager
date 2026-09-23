@@ -36,6 +36,13 @@ struct UpstreamsView: View {
             }
             toolbar
             Divider()
+            // Переключение апстрима — правка профиля, а не команда демону. Без этой полосы
+            // выбор нового прокси выглядел как уже подействовавший, и разница обнаруживалась
+            // только по тому, что ничего не изменилось.
+            if state.isConfigStale {
+                applyStrip
+                Divider()
+            }
             if parents.isEmpty {
                 EmptyStateView(title: "Апстримов нет",
                                systemImage: "point.3.connected.trianglepath.dotted",
@@ -101,12 +108,9 @@ struct UpstreamsView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
 
-            HStack(spacing: 16) {
-                Toggle("Определять страну по IP", isOn: $upstreams.looksUpLocation)
-                Toggle("Проверять пригодность для браузера", isOn: $upstreams.checksBrowser)
-            }
-            .controlSize(.small)
-            Text("Страна, регион и провайдер приходят от стороннего сервиса ipinfo.io — адреса прокси при этом покидают машину. «Датацентр» — догадка по названию сети в ASN, точный ответ дают только платные базы. Проверка живости и браузерная работают без этого: обе идут к самому прокси.")
+            Toggle("Проверять пригодность для браузера", isOn: $upstreams.checksBrowser)
+                .controlSize(.small)
+            Text("Страна, регион и провайдер приходят от стороннего сервиса ipinfo.io и считаются по выходному адресу — тому, который видит сайт, а не по адресу самого прокси: у цепочек они расходятся. «Датацентр» — догадка по названию сети в ASN, точный ответ дают только платные базы.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -129,6 +133,27 @@ struct UpstreamsView: View {
             }
         }
         .padding(12)
+    }
+
+    /// Shown only while the written config differs from the profile — the moment the user
+    /// has to act on, and nowhere else.
+    private var applyStrip: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
+                .foregroundStyle(.orange)
+            Text("3proxy работает со старым апстримом — изменения ещё не применены.")
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Применить") {
+                Task { await state.applyAndRestart() }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!state.canStart)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.orange.opacity(0.12))
     }
 
     /// A table rather than a list: picking an upstream means comparing latency, country and
@@ -155,6 +180,19 @@ struct UpstreamsView: View {
                 }
             }
             .width(min: 150, ideal: 190)
+
+            TableColumn("Выходной IP") { parent in
+                let item = upstreams.health(for: parent)
+                Text(item.exitAddress ?? "—")
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(item.exitAddress == nil ? .secondary : .primary)
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                    .help(item.exitAddress == nil
+                          ? "Узнаётся вместе с браузерной проверкой"
+                          : "Этот адрес видит сайт — у цепочек он не совпадает с адресом прокси")
+            }
+            .width(min: 110, ideal: 130)
 
             TableColumn("Пинг") { parent in
                 let item = upstreams.health(for: parent)

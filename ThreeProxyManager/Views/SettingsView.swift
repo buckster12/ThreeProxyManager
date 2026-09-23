@@ -140,6 +140,14 @@ struct SettingsView: View {
             }
 
             Section {
+                Toggle("Открывать проверку утечек при запуске", isOn: $state.preferences.opensLeakTestOnLaunch)
+            } footer: {
+                Text("Второй вкладкой открывается ipleak.net: он показывает видимый адрес, DNS-серверы, с которыми пришёл запрос, и что отдаёт WebRTC — ровно то, что приложение обещает держать в туннеле. Страница сторонняя, поэтому выключается.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
                 Toggle("DNS через прокси", isOn: $state.preferences.forceRemoteDNS)
             } footer: {
                 Text("Chromium резолвит имена сам даже с SOCKS-прокси. Без этой галочки каждый запрос имени уходит мимо туннеля.")

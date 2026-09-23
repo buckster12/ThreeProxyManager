@@ -64,6 +64,30 @@ struct UpstreamHealthTests {
         #expect(hello[0] == 0x16)
     }
 
+    /// Адрес прокси и адрес, который видит сайт, у цепочек разные — именно второй и
+    /// вытаскивается из ответа эхо-сервиса.
+    @Test("Выходной адрес вынимается из ответа, а заголовки игнорируются")
+    func parsesEchoedAddress() {
+        let plain = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n203.0.113.7"
+        #expect(UpstreamProbe.parseEchoedAddress(Array(plain.utf8)) == "203.0.113.7")
+
+        // Ответ по частям кладёт размер отдельной строкой перед значением.
+        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nb\r\n203.0.113.7\r\n0\r\n\r\n"
+        #expect(UpstreamProbe.parseEchoedAddress(Array(chunked.utf8)) == "203.0.113.7")
+
+        let ipv6 = "HTTP/1.1 200 OK\r\n\r\n2001:db8::1"
+        #expect(UpstreamProbe.parseEchoedAddress(Array(ipv6.utf8)) == "2001:db8::1")
+    }
+
+    @Test("Мусор вместо ответа не превращается в адрес")
+    func rejectsNonAddresses() {
+        let html = "HTTP/1.1 403 Forbidden\r\n\r\n<html>Access denied</html>"
+        #expect(UpstreamProbe.parseEchoedAddress(Array(html.utf8)) == nil)
+        // Без пустой строки тела нет вовсе.
+        #expect(UpstreamProbe.parseEchoedAddress(Array("HTTP/1.1 200 OK".utf8)) == nil)
+        #expect(UpstreamProbe.parseEchoedAddress([]) == nil)
+    }
+
     @Test("Датацентр угадывается по названию сети, residential не утверждается зря")
     func hostingGuess() {
         #expect(GeoLookup.Place(organisation: "AS16276 OVH SAS").hosting == .datacenter)

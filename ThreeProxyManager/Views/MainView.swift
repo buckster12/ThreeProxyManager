@@ -39,7 +39,9 @@ struct MainView: View {
                 if state.needsBinary {
                     missingBinaryBanner
                 }
-                if state.isConfigStale {
+                // На вкладке апстримов баннер рисует она сама, прямо над таблицей: там
+                // правка и делается, там же должно быть и последствие.
+                if state.isConfigStale, state.selectedTab != .upstreams {
                     staleConfigBanner
                 }
                 if let notice = state.notice {

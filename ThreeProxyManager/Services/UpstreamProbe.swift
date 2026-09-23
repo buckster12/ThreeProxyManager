@@ -26,6 +26,9 @@ struct UpstreamHealth: Sendable, Equatable {
     }
 
     var state: State = .unknown
+    /// Address a site actually sees when the request goes through this upstream — not the
+    /// same thing as the proxy's own address, and for chained proxies routinely different.
+    var exitAddress: String?
     /// Everything the location lookup returned, when one was made: city, region, country
     /// and the ASN record the provider guess comes from.
     var place: GeoLookup.Place?
@@ -97,6 +100,10 @@ enum UpstreamProbe {
     static let testHost = "example.com"
     static let testPort: UInt16 = 443
 
+    /// Plain-HTTP echo used to learn the exit address. HTTP and not HTTPS because the probe
+    /// has no TLS stack of its own; the request carries nothing but the question.
+    static let echoHost = "api.ipify.org"
+
     /// Size the browser check pads its ClientHello to.
     ///
     /// Chrome and Brave have offered a post-quantum key share (X25519MLKEM768) since v124,
@@ -114,11 +121,54 @@ enum UpstreamProbe {
             var health = UpstreamHealth(state: .alive(milliseconds: elapsed), checkedAt: Date())
             if checksBrowser {
                 health.browserReach = await browserReach(parent)
+                health.exitAddress = await exitAddress(parent)
             }
             return health
         } catch {
             return UpstreamHealth(state: .failed(error.localizedDescription), checkedAt: Date())
         }
+    }
+
+    /// The address the outside world sees behind this upstream, or nil when it cannot be
+    /// learned. A missing answer is a cosmetic gap, never a failed check.
+    static func exitAddress(_ parent: ParentProxy, timeout: TimeInterval = 10) async -> String? {
+        do {
+            return try await withTimeout(timeout) {
+                let channel = try await openSocksSession(parent)
+                defer { channel.close() }
+                try await connect(channel, to: echoHost, port: 80)
+                let request = "GET / HTTP/1.1\r\nHost: \(echoHost)\r\n"
+                    + "User-Agent: ThreeProxyManager\r\nConnection: close\r\n\r\n"
+                try await channel.send(Array(request.utf8))
+
+                var received = [UInt8]()
+                while received.count < 4096 {
+                    let chunk = try await channel.receiveSome(max: 2048)
+                    if chunk.isEmpty { break }
+                    received += chunk
+                }
+                return parseEchoedAddress(received)
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    /// Pulls the address out of the echo response body, ignoring the headers.
+    static func parseEchoedAddress(_ bytes: [UInt8]) -> String? {
+        guard let text = String(bytes: bytes, encoding: .utf8) else { return nil }
+        guard let separator = text.range(of: "\r\n\r\n") else { return nil }
+        let body = String(text[separator.upperBound...])
+        // A chunked reply puts the size on its own line before the value, so take the first
+        // line that is an address rather than assuming the body is one.
+        //
+        // Split by predicate, not by "\n": Swift counts CR LF as a single Character, so a
+        // separator of "\n" matches nothing at all in a reply with normal HTTP line ends.
+        for line in body.split(whereSeparator: { $0.isNewline }) {
+            let candidate = String(line).trimmed
+            if GeoLookup.isNumericAddress(candidate) { return candidate }
+        }
+        return nil
     }
 
     /// Does a browser-sized TLS handshake survive this upstream?

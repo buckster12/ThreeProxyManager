@@ -11,9 +11,6 @@ final class UpstreamsModel {
     private(set) var health: [UUID: UpstreamHealth] = [:]
     private(set) var isCheckingAll = false
 
-    /// Ask a third party where each proxy sits. Off by default — see `GeoLookup`.
-    var looksUpLocation = false
-
     /// Also check that a browser can get through. On by default: an upstream that completes
     /// the SOCKS5 handshake and still breaks every HTTPS page is the failure this app is
     /// worst at explaining, and the only one the user cannot diagnose from the UI.
@@ -28,13 +25,16 @@ final class UpstreamsModel {
     func check(_ parent: ParentProxy) {
         tasks[parent.id]?.cancel()
         health[parent.id] = UpstreamHealth(state: .checking,
+                                           exitAddress: health[parent.id]?.exitAddress,
                                            place: health[parent.id]?.place,
                                            address: health[parent.id]?.address)
-        let wantsLocation = looksUpLocation
         let wantsBrowserCheck = checksBrowser
         tasks[parent.id] = Task { [weak self] in
             var result = await UpstreamProbe.check(parent, checksBrowser: wantsBrowserCheck)
-            if wantsLocation, let found = await GeoLookup.look(up: parent.host) {
+            // Смотрим на выходной адрес, когда он известен: страна прокси и страна, из
+            // которой сайт видит запрос, у цепочек расходятся, а интересна вторая.
+            let target = result.exitAddress ?? parent.host
+            if let found = await GeoLookup.look(up: target) {
                 result.place = found.place
                 result.address = found.address
             } else {

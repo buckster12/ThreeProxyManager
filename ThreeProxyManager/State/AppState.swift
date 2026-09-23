@@ -430,7 +430,8 @@ final class AppState {
                 browser,
                 service: service,
                 forceRemoteDNS: preferences.forceRemoteDNS,
-                clearsData: preferences.clearsBrowserDataOnLaunch
+                clearsData: preferences.clearsBrowserDataOnLaunch,
+                opensLeakTest: preferences.opensLeakTestOnLaunch
             )
             notice = Notice(kind: .success,
                             text: "\(browser.name) запущен через \(service.displayName) (\(service.listenDescription)).")
