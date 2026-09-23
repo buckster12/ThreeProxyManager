@@ -117,8 +117,25 @@ struct ConfigRenderer: Sendable {
         // `flush` drops the ACLs of the previous block so services stay independent.
         lines.append("flush")
 
-        let methods = service.authMethods.isEmpty ? [.none] : service.authMethods
+        let upstreams = service.parents.filter { !$0.host.trimmed.isEmpty }
+
+        // `auth none` disables ACLs **and** parent redirection (man 3proxy.cfg), so it would
+        // quietly turn the proxy into a direct route. Never emit it: the weakest thing this
+        // app writes is `iponly`.
+        var methods = service.authMethods.filter { $0 != .none }
+        if methods.isEmpty { methods = [.iponly] }
         lines.append("auth " + methods.map(\.rawValue).joined(separator: " "))
+
+        guard !upstreams.isEmpty else {
+            // Fail-closed. `parent` only extends an `allow`, so with no upstream the honest
+            // config is one with no `allow` at all — nothing gets out rather than everything
+            // getting out directly.
+            lines.append("# апстрим не задан — весь исходящий трафик заблокирован")
+            lines.append("deny *")
+            lines.append(contentsOf: Self.verbatim(service.extraDirectives))
+            lines.append(Self.serviceLine(service))
+            return lines
+        }
 
         for rule in profile.globalRules where !rule.isEmpty {
             lines.append(contentsOf: Self.ruleLines(rule))
@@ -127,7 +144,7 @@ struct ConfigRenderer: Sendable {
             lines.append(contentsOf: Self.ruleLines(rule))
         }
 
-        for parent in service.parents where !parent.host.trimmed.isEmpty {
+        for parent in upstreams {
             lines.append(Self.parentLine(parent))
         }
 

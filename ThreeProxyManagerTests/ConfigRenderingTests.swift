@@ -109,6 +109,13 @@ struct ConfigParsingTests {
         original.users = [ProxyUser(username: "alice", kind: .plain, secret: "pw")]
         original.services[0].authMethods = [.strong]
         original.services[0].rules = [AccessRule(action: .allow, users: "alice", ports: "80,443")]
+        // Апстрим обязателен: без него конфиг намеренно рендерится как «всё запрещено» и
+        // правил в нём нет вовсе — см. FailClosedTests.
+        var parent = ParentProxy()
+        parent.host = "1.2.3.4"
+        parent.port = 1080
+        parent.kind = .socks5Plus
+        original.services[0].parents = [parent]
 
         let text = renderer.render(original)
         let parsed = ConfigParser().parse(text).profile
@@ -235,5 +242,75 @@ struct LogFormatTests {
         let text = renderer.render(original)
         let parsed = ConfigParser().parse(text, name: "round").profile
         #expect(parsed.global.logFormat == original.global.logFormat)
+    }
+}
+
+@Suite("Выход наружу только через апстрим")
+struct FailClosedTests {
+    private func profileWithoutUpstream() -> ProxyProfile {
+        var profile = ProxyProfile.starter()
+        for index in profile.services.indices {
+            profile.services[index].parents = []
+        }
+        return profile
+    }
+
+    @Test("Без апстрима в конфиге нет ни одного allow")
+    func noAllowWithoutUpstream() {
+        let text = renderer.render(profileWithoutUpstream())
+        #expect(!text.split(separator: "\n").contains { $0.hasPrefix("allow") })
+    }
+
+    @Test("Без апстрима всё запрещено явным deny")
+    func deniesEverythingWithoutUpstream() {
+        let text = renderer.render(profileWithoutUpstream())
+        #expect(text.contains("deny *"))
+    }
+
+    @Test("auth none не пишется никогда — он отключает и ACL, и parent")
+    func neverWritesAuthNone() {
+        var profile = ProxyProfile.starter()
+        for index in profile.services.indices {
+            profile.services[index].authMethods = [.none]
+        }
+        let text = renderer.render(profile)
+        #expect(!text.contains("auth none"))
+        #expect(text.contains("auth iponly"))
+    }
+
+    @Test("С апстримом allow возвращается и parent идёт следом")
+    func allowReturnsWithUpstream() {
+        var profile = ProxyProfile.starter()
+        var parent = ParentProxy()
+        parent.host = "1.2.3.4"
+        parent.port = 1080
+        parent.kind = .socks5Plus
+        profile.services[0].parents = [parent]
+        profile.services[0].rules = [AccessRule(action: .allow, sources: "127.0.0.1")]
+
+        let lines = renderer.render(profile).split(separator: "\n").map(String.init)
+        let allowIndex = lines.firstIndex { $0.hasPrefix("allow") }
+        let parentIndex = lines.firstIndex { $0.hasPrefix("parent") }
+        #expect(allowIndex != nil)
+        #expect(parentIndex != nil)
+        // parent расширяет последнее allow, поэтому обязан идти после него.
+        #expect((allowIndex ?? 0) < (parentIndex ?? 0))
+    }
+}
+
+@Suite("Блокировка важнее сохранности правил")
+struct BlockedConfigTests {
+    /// Round-trip держится для конфигов с апстримом. Без него правила в файл не попадают
+    /// вовсе — иначе `allow` без `parent` означал бы прямой выход в сеть. Правила при этом
+    /// никуда не деваются: они живут в profiles.json, а конфиг — их проекция.
+    @Test("Без апстрима правила не переносятся в конфиг — и это намеренно")
+    func rulesAreDroppedWhenBlocked() {
+        var profile = ProxyProfile.starter()
+        profile.services[0].parents = []
+        profile.services[0].rules = [AccessRule(action: .allow, sources: "10.0.0.1")]
+
+        let text = renderer.render(profile)
+        #expect(!text.contains("10.0.0.1"))
+        #expect(text.contains("deny *"))
     }
 }
