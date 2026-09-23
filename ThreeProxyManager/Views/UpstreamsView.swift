@@ -25,7 +25,8 @@ struct UpstreamsView: View {
             // its own, so its essentials sit above the upstreams that serve it.
             if !state.preferences.isExpertMode, let index = serviceIndex {
                 VStack(alignment: .leading, spacing: 6) {
-                    LocalProxyCard(profile: $profile, serviceIndex: index)
+                    LocalProxyCard(profile: $profile, serviceIndex: index,
+                                   isExpanded: $state.preferences.showsLocalProxyCard)
                     if profile.services.count > 1 {
                         extraServicesWarning(keeping: index)
                     }

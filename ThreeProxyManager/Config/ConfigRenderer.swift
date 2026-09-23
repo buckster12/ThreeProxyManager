@@ -221,6 +221,17 @@ struct ConfigRenderer: Sendable {
         return parts.joined(separator: " ")
     }
 
+    /// The lines that actually configure 3proxy: comments and blank lines dropped.
+    ///
+    /// Two configs differ in a way that matters only here. The header carries the edit
+    /// timestamp, so comparing whole files would call every config stale a second after it
+    /// was written.
+    static func directives(of text: String) -> [String] {
+        text.split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+    }
+
     static func quoteIfNeeded(_ value: String) -> String {
         value.contains(" ") ? "\"\(value)\"" : value
     }

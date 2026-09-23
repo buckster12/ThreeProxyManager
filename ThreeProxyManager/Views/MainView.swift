@@ -39,6 +39,9 @@ struct MainView: View {
                 if state.needsBinary {
                     missingBinaryBanner
                 }
+                if state.isConfigStale {
+                    staleConfigBanner
+                }
                 if let notice = state.notice {
                     NoticeBanner(notice: notice) { state.notice = nil }
                 }
@@ -46,6 +49,9 @@ struct MainView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
             .onChange(of: state.profiles) { _, _ in state.markProfilesChanged() }
+            // Настройки правятся не только из окна настроек: сворачивание карточки живёт
+            // здесь, и без этого оно не переживало бы перезапуск.
+            .onChange(of: state.preferences) { _, _ in state.persistNow() }
         } else {
             ContentUnavailableView("Профиль не выбран", systemImage: "shippingbox",
                                    description: Text("Создайте профиль или выберите существующий."))
@@ -67,6 +73,32 @@ struct MainView: View {
             }
             Spacer()
             Button("Установить…") { showingInstaller = true }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.orange.opacity(0.12))
+    }
+
+    /// The daemon reads its config once, at startup. Every edit until «Применить» changes
+    /// only what the app shows — which looks exactly like a change that took effect and is
+    /// the single most expensive misunderstanding this app can produce.
+    private var staleConfigBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("3proxy работает со старыми настройками")
+                    .font(.callout.weight(.medium))
+                Text("Изменения записаны в профиль, но демон их ещё не читал.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Применить") {
+                Task { await state.applyAndRestart() }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!state.canStart)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -112,7 +144,7 @@ struct MainView: View {
             } label: {
                 Label("Добавить SOCKS5", systemImage: "plus.circle.fill")
             }
-            .buttonStyle(.borderedProminent)
+            // Намеренно не prominent: единственная выделенная кнопка в окне — пуск.
             .labelStyle(.titleAndIcon)
             .disabled(state.upstreamTargetService == nil)
             .help("Вставить строку user:pass@ip:port и добавить апстрим")
@@ -127,26 +159,43 @@ struct MainView: View {
             .help(state.braveHelp)
         }
 
-        ToolbarItemGroup {
-            Button {
-                Task { await state.applyAndRestart() }
-            } label: {
-                Label("Применить", systemImage: "arrow.triangle.2.circlepath")
-            }
-            .disabled(!state.canStart)
-            .help("Записать конфиг и перезапустить 3proxy")
-
-            Button {
-                Task { await state.toggleRunning() }
-            } label: {
-                if state.controller.status.isRunning {
-                    Label("Остановить", systemImage: "stop.fill")
-                } else {
-                    Label("Запустить", systemImage: "play.fill")
+        // Управление демоном — по центру. У правого края «Запустить» стояло вплотную к
+        // индикатору состояния, и кнопка с индикатором сливались в одно пятно.
+        ToolbarItem(placement: .principal) {
+            HStack(spacing: 8) {
+                Button {
+                    Task { await state.toggleRunning() }
+                } label: {
+                    if state.controller.status.isRunning {
+                        Label("Остановить", systemImage: "stop.fill")
+                    } else {
+                        Label("Запустить", systemImage: "play.fill")
+                    }
                 }
-            }
-            .disabled(!state.canStart && !state.controller.status.isRunning)
+                .buttonStyle(.borderedProminent)
+                .labelStyle(.titleAndIcon)
+                .controlSize(.large)
+                // Зелёная — нажатие запустит, красная — остановит. Цвет про последствие,
+                // а не про текущее состояние.
+                .tint(state.controller.status.isRunning ? .red : .green)
+                .disabled(!state.canStart && !state.controller.status.isRunning)
+                .help(state.controller.status.isRunning ? "Остановить 3proxy" : "Запустить 3proxy")
 
+                Button {
+                    Task { await state.applyAndRestart() }
+                } label: {
+                    Label("Применить", systemImage: "arrow.triangle.2.circlepath")
+                }
+                // Без этого macOS рисует в тулбаре одну иконку: главная кнопка приложения
+                // превращалась в безымянные круговые стрелки, и найти её было нельзя.
+                .labelStyle(.titleAndIcon)
+                .controlSize(.large)
+                .disabled(!state.canStart)
+                .help("Записать конфиг и перезапустить 3proxy")
+            }
+        }
+
+        ToolbarItem {
             StatusIndicator(status: state.controller.status)
         }
     }

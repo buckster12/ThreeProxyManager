@@ -157,6 +157,17 @@ final class AppState {
         return store.renderedConfig(for: profile)
     }
 
+    /// True when the running daemon was given a config that no longer matches the profile.
+    ///
+    /// 3proxy reads its file once, at startup; every edit after that changes only what the
+    /// app shows. Nothing in the UI used to say so, which turned «выбрал другой апстрим и
+    /// ничего не изменилось» into an hour of debugging more than once.
+    var isConfigStale: Bool {
+        guard controller.status.isRunning, let url = configURL else { return false }
+        guard let onDisk = try? String(contentsOf: url, encoding: .utf8) else { return true }
+        return ConfigRenderer.directives(of: onDisk) != ConfigRenderer.directives(of: renderedConfig)
+    }
+
     var configURL: URL? { selectedProfile.map { paths.configFile(for: $0) } }
     var logURL: URL? { selectedProfile.map { paths.currentLogFile(for: $0) } }
     var launchdLogURL: URL? { selectedProfile.map { paths.stdoutFile(for: $0) } }

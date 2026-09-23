@@ -23,6 +23,35 @@ struct ConfigRenderingTests {
         #expect(authIndex != nil && serviceIndex != nil && authIndex! < serviceIndex!)
     }
 
+    /// Заголовок конфига несёт время правки, поэтому сравнение файлов целиком объявляло бы
+    /// устаревшим любой конфиг через секунду после записи. Баннер «работает со старыми
+    /// настройками» держится на том, что комментарии отбрасываются.
+    @Test("Сравнение конфигов смотрит на директивы, а не на комментарии")
+    func directivesIgnoreComments() {
+        let profile = twoServiceProfile()
+        let first = renderer.render(profile)
+
+        var later = profile
+        later.updatedAt = profile.updatedAt.addingTimeInterval(3600)
+        later.notes = "совсем другая заметка"
+
+        #expect(first != renderer.render(later))
+        #expect(ConfigRenderer.directives(of: first) == ConfigRenderer.directives(of: renderer.render(later)))
+    }
+
+    @Test("Смена апстрима видна в директивах")
+    func directivesCatchRealChange() {
+        var profile = ProxyProfile.starter()
+        var first = ParentProxy(); first.host = "10.0.0.1"; first.port = 1080; first.kind = .socks5Plus
+        var second = ParentProxy(); second.host = "10.0.0.2"; second.port = 1080; second.kind = .socks5Plus
+        profile.services[0].parents = [first, second]
+        profile.services[0].activeParentID = first.id
+        let before = ConfigRenderer.directives(of: renderer.render(profile))
+
+        profile.services[0].activeParentID = second.id
+        #expect(ConfigRenderer.directives(of: renderer.render(profile)) != before)
+    }
+
     @Test("Отключённые сервисы не попадают в конфиг")
     func disabledServicesAreSkipped() {
         var profile = twoServiceProfile()

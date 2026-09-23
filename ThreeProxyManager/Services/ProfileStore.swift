@@ -23,6 +23,9 @@ struct Preferences: Codable, Hashable, Sendable {
     /// preview. Off — the default — leaves only the upstream list and the log, because the
     /// one scenario this app exists for needs nothing else.
     var isExpertMode: Bool = false
+    /// Whether the local proxy card on the upstream tab is open. Closed by default: it is
+    /// set once and then only takes room from the list the user actually works in.
+    var showsLocalProxyCard: Bool = false
 }
 
 /// Reads and writes `profiles.json` / `preferences.json`.

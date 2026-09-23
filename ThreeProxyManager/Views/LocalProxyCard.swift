@@ -11,6 +11,9 @@ struct LocalProxyCard: View {
     @Binding var profile: ProxyProfile
     /// Index of the service the upstream list belongs to; the card edits the same one.
     var serviceIndex: Int
+    /// Kept in preferences rather than `@State`: the card is set once and should stay shut
+    /// across tab switches and restarts, not reopen every time the view is rebuilt.
+    @Binding var isExpanded: Bool
 
     /// Kinds worth offering without the full editor: the two that need no destination and
     /// that a browser can actually be pointed at.
@@ -18,8 +21,31 @@ struct LocalProxyCard: View {
 
     private var service: ProxyService { profile.services[serviceIndex] }
 
+    /// Everything the collapsed header has to say: what a browser would be pointed at.
+    private var headline: String {
+        let listen = "\(service.bindAddress.trimmed.isEmpty ? "*" : service.bindAddress.trimmed):\(service.port)"
+        return "\(service.kind.displayName) · \(listen) · "
+            + (service.requiresCredentials ? "логин и пароль" : "без пароля")
+    }
+
     var body: some View {
-        GroupBox("Локальный прокси") {
+        GroupBox {
+            DisclosureGroup(isExpanded: $isExpanded) {
+                form
+            } label: {
+                HStack(spacing: 8) {
+                    Text("Локальный прокси")
+                    Text(headline)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(6)
+        }
+    }
+
+    private var form: some View {
             Form {
                 Picker("Тип", selection: kindBinding) {
                     ForEach(Self.basicKinds) { kind in
@@ -46,7 +72,6 @@ struct LocalProxyCard: View {
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
-        }
     }
 
     private var footnote: String {
