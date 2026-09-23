@@ -120,3 +120,29 @@ struct BrowserMarkerTests {
         #expect(second.contains("изменено"))
     }
 }
+
+@Suite("Очистка профиля браузера")
+struct BrowserResetTests {
+    @Test("Удаляются данные браузера, но не тема и стартовая страница")
+    func keepsOwnFilesOnly() throws {
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory
+            .appending(path: "TPMReset-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: directory) }
+
+        try manager.createDirectory(at: directory.appending(path: "Default"),
+                                    withIntermediateDirectories: true)
+        try Data("cookies".utf8).write(to: directory.appending(path: "Default/Cookies"))
+        try Data("state".utf8).write(to: directory.appending(path: "Local State"))
+        try manager.createDirectory(at: directory.appending(path: "theme"),
+                                    withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: directory.appending(path: "theme/manifest.json"))
+        try Data("<html>".utf8).write(to: directory.appending(path: "start.html"))
+
+        BrowserLauncher.resetBrowsingData(in: directory)
+
+        let left = Set(try manager.contentsOfDirectory(atPath: directory.path(percentEncoded: false)))
+        #expect(left == ["theme", "start.html"])
+    }
+}

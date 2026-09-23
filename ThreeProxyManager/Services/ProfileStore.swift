@@ -14,6 +14,8 @@ struct Preferences: Codable, Hashable, Sendable {
     /// Remembered supervision mode. Defaults to the child process: it needs nothing installed
     /// and leaves nothing behind. LaunchAgent is for keeping the proxy up after the app quits.
     var runMode: RunMode = .foreground
+    /// Wipe the browser profile before every launch: no cookies, cache or history carried over.
+    var clearsBrowserDataOnLaunch: Bool = true
     /// Make the launched browser resolve host names through the proxy instead of locally.
     /// Off means every lookup leaks around the tunnel, so it is on by default.
     var forceRemoteDNS: Bool = true

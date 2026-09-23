@@ -371,8 +371,12 @@ final class AppState {
             return
         }
         do {
-            try await BrowserLauncher(paths: paths).launch(browser, service: service,
-                                                           forceRemoteDNS: preferences.forceRemoteDNS)
+            try await BrowserLauncher(paths: paths).launch(
+                browser,
+                service: service,
+                forceRemoteDNS: preferences.forceRemoteDNS,
+                clearsData: preferences.clearsBrowserDataOnLaunch
+            )
             notice = Notice(kind: .success,
                             text: "\(browser.name) запущен через \(service.displayName) (\(service.listenDescription)).")
         } catch {

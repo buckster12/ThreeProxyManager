@@ -12,6 +12,8 @@ struct SettingsView: View {
                 .tabItem { Label("3proxy", systemImage: "terminal") }
             daemonSettings
                 .tabItem { Label("Запуск", systemImage: "bolt") }
+            browserSettings
+                .tabItem { Label("Браузер", systemImage: "globe") }
             locationSettings
                 .tabItem { Label("Файлы", systemImage: "folder") }
         }
@@ -105,6 +107,28 @@ struct SettingsView: View {
                 Toggle("Применять изменения сразу", isOn: $state.preferences.applyAutomatically)
             } footer: {
                 Text("Каждая правка перезаписывает конфиг и перезапускает работающий 3proxy. Удобно при отладке, но обрывает активные соединения.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .onChange(of: state.preferences) { _, _ in state.persistNow() }
+    }
+
+    private var browserSettings: some View {
+        Form {
+            Section {
+                Toggle("Очищать куки и кэш при каждом запуске", isOn: $state.preferences.clearsBrowserDataOnLaunch)
+            } footer: {
+                Text("Браузер запускается в отдельном профиле приложения. Chromium хранит куки, кэш и историю прямо в нём и переиспользует их при следующем запуске, поэтому «чисто каждый раз» — это удаление каталога профиля перед стартом.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle("DNS через прокси", isOn: $state.preferences.forceRemoteDNS)
+            } footer: {
+                Text("Chromium резолвит имена сам даже с SOCKS-прокси. Без этой галочки каждый запрос имени уходит мимо туннеля.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

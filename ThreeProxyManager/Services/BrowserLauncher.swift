@@ -99,6 +99,22 @@ struct BrowserLauncher: Sendable {
             .joined(separator: " \\\n  ")
     }
 
+    /// Files the app puts there itself; everything else is browsing data.
+    private static let ownedEntries: Set<String> = ["theme", "start.html"]
+
+    /// Wipes the browser profile so each launch starts with no cookies, cache or history.
+    ///
+    /// Chromium keeps all of it inside the user-data directory and reuses it on the next
+    /// launch, so "clean every time" means deleting the directory — not clearing anything
+    /// through the browser. The app's own theme and start page are kept.
+    static func resetBrowsingData(in directory: URL) {
+        let manager = FileManager.default
+        let entries = (try? manager.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+        for entry in entries where !ownedEntries.contains(entry) {
+            try? manager.removeItem(at: directory.appending(path: entry))
+        }
+    }
+
     /// Names and tints the browser profile so the window does not look like the user's normal one.
     ///
     /// Best effort: these are Chromium's own preference keys and Brave may ignore the colour,
@@ -151,7 +167,8 @@ struct BrowserLauncher: Sendable {
         return url
     }
 
-    func launch(_ browser: Browser, service: ProxyService, forceRemoteDNS: Bool) async throws {
+    func launch(_ browser: Browser, service: ProxyService, forceRemoteDNS: Bool,
+                clearsData: Bool) async throws {
         guard let application = browser.installedURL else {
             throw BrowserLaunchError.notInstalled(browser.name)
         }
@@ -164,6 +181,9 @@ struct BrowserLauncher: Sendable {
 
         let directory = paths.browserProfile(for: browser.bundleIdentifier)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if clearsData {
+            Self.resetBrowsingData(in: directory)
+        }
         Self.seedProfile(at: directory)
 
         var arguments = BrowserLauncher.command(for: service,
