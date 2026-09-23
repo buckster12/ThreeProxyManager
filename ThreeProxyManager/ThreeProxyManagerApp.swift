@@ -15,9 +15,7 @@ struct ThreeProxyManagerApp: App {
         MenuBarExtra {
             MenuBarContentView(state: state)
         } label: {
-            Image(systemName: state.controller.status.isRunning
-                  ? "globe.americas.fill"
-                  : "globe.americas")
+            MenuBarLabel(status: state.controller.status)
         }
 
         Settings {
