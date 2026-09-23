@@ -109,12 +109,35 @@ final class DaemonController {
             status.phase = .failed(error.localizedDescription)
             throw error
         }
-        // Give 3proxy a moment to bind before the first status read.
-        try? await Task.sleep(for: .milliseconds(400))
-        await refresh(profile: profile)
-        if case .failed(let reason) = status.phase {
-            throw DaemonError.processFailed(reason)
+        // Give 3proxy a moment to bind, and look more than once: a bad config kills it
+        // immediately, a good one may need a beat to open its ports.
+        for attempt in 0..<4 {
+            try? await Task.sleep(for: .milliseconds(attempt == 0 ? 400 : 350))
+            await refresh(profile: profile)
+            if status.phase == .running { return }
+            if case .failed = status.phase { break }
         }
+        // Anything other than "running" here is a failed start, not a quiet success. Saying
+        // «перезапущен» while the daemon is dead is worse than saying nothing.
+        let reason: String
+        if case .failed(let details) = status.phase {
+            reason = details
+        } else {
+            reason = "процесс не поднялся"
+        }
+        status.phase = .failed(reason)
+        throw DaemonError.processFailed(lastLogLine(for: profile).map { "\(reason) — \($0)" } ?? reason)
+    }
+
+    /// Last meaningful line 3proxy printed, which is where a rejected config shows up
+    /// («Unknown command: …»). Without it the user only sees that nothing started.
+    private func lastLogLine(for profile: ProxyProfile) -> String? {
+        let url = paths.stdoutFile(for: profile)
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return text
+            .split(whereSeparator: \.isNewline)
+            .map { String($0).trimmed }
+            .last { !$0.isEmpty }
     }
 
     func stop(profile: ProxyProfile) async throws {
