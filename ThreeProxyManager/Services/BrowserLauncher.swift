@@ -94,6 +94,15 @@ struct BrowserLauncher: Sendable {
             "--proxy-server=\(server)",
             "--no-first-run",
             "--no-default-browser-check",
+            // WebRTC talks UDP, and `--proxy-server` only covers TCP: a STUN request goes
+            // straight out to the provider and hands any page the real address, with the
+            // proxy none the wiser. This is the one leak that defeats the whole point of
+            // the app, so it is closed always and not offered as a choice. The cost is that
+            // video calls stop working in this profile — which is not what it is for.
+            //
+            // Brave has the same switch in its settings UI, but the profile is wiped on
+            // every launch, so only the command line makes it stick.
+            "--webrtc-ip-handling-policy=disable_non_proxied_udp",
         ]
         // Only SOCKS needs this. An HTTP proxy is handed the host name in CONNECT, so the
         // browser never resolves it locally in the first place.

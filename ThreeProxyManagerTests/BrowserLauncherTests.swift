@@ -109,6 +109,21 @@ struct BrowserLauncherTests {
         #expect(!arguments.contains { $0.hasPrefix("--host-resolver-rules") })
     }
 
+    /// WebRTC ходит по UDP, а `--proxy-server` закрывает только TCP: без этого ключа
+    /// STUN-запрос уходит напрямую к провайдеру и отдаёт странице реальный адрес — мимо
+    /// прокси и мимо главной гарантии приложения. Выключателя у него нет намеренно.
+    @Test("WebRTC не выпускается мимо прокси — всегда, для любого сервиса")
+    func alwaysBlocksWebRTCLeak() {
+        for kind in [ServiceKind.socks, .proxy] {
+            for remoteDNS in [true, false] {
+                let arguments = BrowserLauncher.command(for: ProxyService.makeDefault(kind: kind),
+                                                        userDataDirectory: URL(fileURLWithPath: "/tmp/p"),
+                                                        forceRemoteDNS: remoteDNS)
+                #expect(arguments.contains("--webrtc-ip-handling-policy=disable_non_proxied_udp"))
+            }
+        }
+    }
+
     @Test("Выключенная галочка убирает подмену резолвера")
     func respectsRemoteDNSToggle() {
         let socks = ProxyService.makeDefault(kind: .socks)
