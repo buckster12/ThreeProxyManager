@@ -216,3 +216,24 @@ struct ConfigParsingTests {
         #expect(ConfigParser.tokenize("   ").isEmpty)
     }
 }
+
+@Suite("Формат лога")
+struct LogFormatTests {
+    @Test("logformat пишется одним аргументом в кавычках")
+    func logFormatIsQuoted() {
+        let text = renderer.render(.starter())
+        let line = text.split(separator: "\n").first { $0.hasPrefix("logformat") }
+        let unwrapped = try? #require(line).description
+        #expect(unwrapped?.contains("\"") == true)
+        // 3proxy принимает ровно один аргумент: команда + значение в кавычках.
+        #expect(ConfigParser.tokenize(unwrapped ?? "").count == 2)
+    }
+
+    @Test("Формат лога переживает round-trip")
+    func logFormatRoundTrips() {
+        let original = ProxyProfile.starter()
+        let text = renderer.render(original)
+        let parsed = ConfigParser().parse(text, name: "round").profile
+        #expect(parsed.global.logFormat == original.global.logFormat)
+    }
+}

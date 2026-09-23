@@ -89,7 +89,10 @@ struct ConfigRenderer: Sendable {
             }
         }
         if global.logDestination != .disabled, !global.logFormat.trimmed.isEmpty {
-            lines.append("logformat \(global.logFormat.trimmed)")
+            // 3proxy принимает у logformat ровно один аргумент (conf.c: h_logformat, 2, 2).
+            // Без кавычек формат распадается на десяток слов и строка отвергается как
+            // «Unknown command», а демон завершается.
+            lines.append("logformat \(Self.quoteIfNeeded(global.logFormat.trimmed))")
         }
 
         if global.maxConnections > 0 {
