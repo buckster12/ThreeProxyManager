@@ -7,6 +7,7 @@ import Observation
 @Observable
 final class AppState {
     enum Tab: String, CaseIterable, Identifiable, Hashable {
+        case upstreams
         case services
         case access
         case global
@@ -17,6 +18,7 @@ final class AppState {
 
         var title: String {
             switch self {
+            case .upstreams: "Parent SOCKS"
             case .services: "Сервисы"
             case .access: "Доступ"
             case .global: "Общие"
@@ -27,6 +29,7 @@ final class AppState {
 
         var symbolName: String {
             switch self {
+            case .upstreams: "point.3.connected.trianglepath.dotted"
             case .services: "server.rack"
             case .access: "lock.shield"
             case .global: "gearshape"
@@ -54,13 +57,14 @@ final class AppState {
     var profiles: [ProxyProfile] = []
     var selectedProfileID: UUID?
     var selectedServiceID: UUID?
-    var selectedTab: Tab = .services
+    var selectedTab: Tab = .upstreams
     var preferences = Preferences()
     var notice: Notice?
 
     let controller: DaemonController
     let tailer = LogTailer()
     let installer: InstallerModel
+    let upstreams = UpstreamsModel()
     let paths: AppPaths
     private let store: ProfileStore
     private let validator = ConfigValidator()

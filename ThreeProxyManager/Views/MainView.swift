@@ -77,6 +77,8 @@ struct MainView: View {
     private func content(profileIndex index: Int) -> some View {
         let profile = $state.profiles[index]
         switch state.selectedTab {
+        case .upstreams:
+            UpstreamsView(profile: profile, state: state, upstreams: state.upstreams)
         case .services:
             ServicesView(profile: profile, state: state)
         case .access:
