@@ -37,6 +37,26 @@ struct UpstreamHealth: Sendable, Equatable {
     var browserReach: BrowserReach = .notChecked
     var checkedAt: Date?
 
+    /// What a running check is busy with — so a slow row says what it waits for instead of
+    /// spinning silently.
+    enum Stage: Sendable, Equatable {
+        case socks
+        case browser
+        case location
+
+        var displayName: String {
+            switch self {
+            case .socks: "SOCKS"
+            case .browser: "браузер"
+            case .location: "страна"
+            }
+        }
+    }
+
+    var stage: Stage?
+    /// When the running check began; the row counts seconds from here.
+    var startedAt: Date?
+
     var isBusy: Bool { state == .checking }
 
     /// "Франкфурт, DE" for the narrow column.

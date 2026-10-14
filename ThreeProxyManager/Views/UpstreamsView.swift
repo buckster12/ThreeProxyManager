@@ -112,7 +112,16 @@ struct UpstreamsView: View {
                 .help("Проверить всю цепочку и сказать, на каком звене она рвётся")
                 Spacer()
                 if upstreams.isCheckingAll {
+                    let progress = upstreams.batchProgress
                     ProgressView().controlSize(.small)
+                    Text("Проверено \(progress.done) из \(progress.total)")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .help("Каждый апстрим проверяется не дольше \(Int(UpstreamsModel.budget)) с")
+                    Button("Стоп") {
+                        upstreams.stopAll()
+                    }
                 }
             }
             .buttonStyle(.bordered)
@@ -207,7 +216,7 @@ struct UpstreamsView: View {
             TableColumn("Пинг") { parent in
                 let item = upstreams.health(for: parent)
                 if item.isBusy {
-                    ProgressView().controlSize(.small)
+                    CheckProgress(item: item)
                 } else if case .alive(let ms) = item.state {
                     Text("\(ms) мс").monospacedDigit()
                 } else {
@@ -217,7 +226,7 @@ struct UpstreamsView: View {
                         .help(item.summary)
                 }
             }
-            .width(min: 60, ideal: 80)
+            .width(min: 60, ideal: 100)
 
             TableColumn("Браузер") { parent in
                 browserCell(upstreams.health(for: parent))
@@ -364,5 +373,32 @@ struct UpstreamsView: View {
         guard let id = service.activeParentID, !service.parents.contains(where: { $0.id == id })
         else { return }
         profile.services[index].activeParentID = service.parents.first?.id
+    }
+}
+
+/// A running check: which stage it is on and for how long, so a slow upstream is visibly
+/// waiting on something rather than frozen.
+private struct CheckProgress: View {
+    let item: UpstreamHealth
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            HStack(spacing: 4) {
+                ProgressView().controlSize(.mini)
+                Text("\(stage) \(seconds(at: context.date)) с")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .help("Идёт проверка: \(stage). Не дольше \(Int(UpstreamsModel.budget)) с на апстрим.")
+    }
+
+    private var stage: String { item.stage?.displayName ?? "проверка" }
+
+    private func seconds(at date: Date) -> Int {
+        guard let started = item.startedAt else { return 0 }
+        return max(0, Int(date.timeIntervalSince(started)))
     }
 }
