@@ -6,6 +6,7 @@ enum DaemonError: LocalizedError {
     case launchctlFailed(String)
     case processFailed(String)
     case configInvalid([ValidationIssue])
+    case portBusy(Int, PortProbe.Holder?)
 
     var errorDescription: String? {
         switch self {
@@ -17,6 +18,10 @@ enum DaemonError: LocalizedError {
             "3proxy не запустился — \(details)"
         case .configInvalid(let issues):
             "Конфиг не прошёл проверку:\n" + issues.errors.map { "• " + $0.message }.joined(separator: "\n")
+        case .portBusy(let port, let holder):
+            "Порт \(port) уже занят — "
+                + (holder.map { "его держит \($0.summary). " } ?? "его держит процесс, которого не видно без прав администратора. ")
+                + "3proxy на занятом порту не падает, а живёт без него. Остановите тот процесс или смените порт."
         }
     }
 }
@@ -62,6 +67,8 @@ struct DaemonStatus: Equatable, Sendable {
     var agentInstalled = false
     /// Ports from the profile that answered a TCP connect.
     var listeningPorts: [Int] = []
+    /// Процесс 3proxy существует — независимо от того, слушает ли он что-нибудь.
+    var isProcessAlive = false
     var checkedAt: Date?
 
     var isRunning: Bool { phase == .running }
@@ -95,12 +102,33 @@ final class DaemonController {
 
     // MARK: - Lifecycle
 
+    /// Идёт запуск или остановка. Периодический опрос в это время молчит: иначе он успевает
+    /// увидеть процесс, который мы же только что убили, и выставить «код выхода 15».
+    private(set) var isTransitioning = false
+
+    func programLog(for profile: ProxyProfile) -> ProgramLog {
+        ProgramLog(url: paths.programLogFile(for: profile))
+    }
+
     func start(profile: ProxyProfile, binaryPath: String, preferences: Preferences) async throws {
+        isTransitioning = true
+        defer { isTransitioning = false }
         status.phase = .starting
-        // Предыдущий сеанс приложения мог оставить работающий 3proxy: он держит порт и
-        // продолжает отдавать старый конфиг, а приложение о нём не знает. Тогда новый
-        // процесс не занимает порт, статус врёт, и трафик идёт по старым правилам.
-        await killOrphans(for: profile)
+        let log = programLog(for: profile)
+        log.write("Запуск — \(runMode.displayName): \(binaryPath) \(paths.configFile(for: profile).path(percentEncoded: false))")
+
+        do {
+            try await prepareForStart(profile: profile, log: log)
+        } catch {
+            status.phase = .failed(error.localizedDescription)
+            log.write("Не запущен: \(error.localizedDescription)")
+            throw error
+        }
+
+        // Всё, что 3proxy напишет об этом запуске, ляжет после этих смещений.
+        let trafficLog = paths.currentLogFile(for: profile)
+        let trafficOffset = Self.size(of: trafficLog)
+        let programOffset = Self.size(of: log.url)
         do {
             switch runMode {
             case .launchAgent:
@@ -111,40 +139,122 @@ final class DaemonController {
             }
         } catch {
             status.phase = .failed(error.localizedDescription)
+            log.write("Не запущен: \(error.localizedDescription)")
             throw error
         }
-        // Give 3proxy a moment to bind, and look more than once: a bad config kills it
-        // immediately, a good one may need a beat to open its ports.
-        for attempt in 0..<4 {
-            try? await Task.sleep(for: .milliseconds(attempt == 0 ? 400 : 350))
+
+        // Плохой конфиг убивает 3proxy сразу, хороший открывает порты не мгновенно. Пока
+        // процесс жив, ждём порт — до трёх секунд; умер — ждать нечего.
+        for attempt in 0..<10 {
+            try? await Task.sleep(for: .milliseconds(attempt == 0 ? 400 : 300))
             await refresh(profile: profile)
-            if status.phase == .running { return }
-            if case .failed = status.phase { break }
+            if status.phase == .running {
+                let pid = status.pid.map { "pid \($0)" } ?? "pid неизвестен"
+                let ports = status.listeningPorts.map(String.init).joined(separator: ", ")
+                log.write("Работает: \(pid), слушает \(ports)")
+                return
+            }
+            if !status.isProcessAlive { break }
         }
+
         // Anything other than "running" here is a failed start, not a quiet success. Saying
         // «перезапущен» while the daemon is dead is worse than saying nothing.
-        let reason: String
+        let wasAlive = status.isProcessAlive
+        var reason: String
         if case .failed(let details) = status.phase {
             reason = details
         } else {
             reason = "процесс не поднялся"
         }
+
+        // 3proxy пишет причину в два места: ошибки разбора конфига — в stdout, а отказ
+        // сервиса (`bind(): Address already in use`) — в лог подключений, строкой с кодом
+        // 00000 среди трафика. Достаём оба и переносим в журнал программы.
+        let trafficErrors = Self.newLines(in: paths.currentLogFile(for: profile),
+                                          after: paths.currentLogFile(for: profile) == trafficLog ? trafficOffset : 0)
+            .filter { LogHighlighter.severity(of: $0) == .error }
+            .map(LogHighlighter.message(of:))
+        let output = Self.newLines(in: log.url, after: programOffset)
+            .map(\.trimmed)
+            .filter { !$0.isEmpty && !$0.contains("ulimits are too low") }
+        for line in trafficErrors { log.write("3proxy (лог подключений): \(line)") }
+
+        if let explained = Self.explain(trafficErrors + output, profile: profile) {
+            reason = explained
+        } else if let detail = trafficErrors.last ?? output.last {
+            reason += " — \(detail)"
+        }
+
+        // Живой процесс без единого порта бесполезен и только мешает следующей попытке.
+        if wasAlive, runMode == .foreground { stopChild() }
         status.phase = .failed(reason)
-        throw DaemonError.processFailed(lastLogLine(for: profile).map { "\(reason) — \($0)" } ?? reason)
+        log.write("Не запустился: \(reason)")
+        throw DaemonError.processFailed(reason)
     }
 
-    /// Last meaningful line 3proxy printed, which is where a rejected config shows up
-    /// («Unknown command: …»). Without it the user only sees that nothing started.
-    private func lastLogLine(for profile: ProxyProfile) -> String? {
-        let url = paths.stdoutFile(for: profile)
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-        return text
-            .split(whereSeparator: \.isNewline)
-            .map { String($0).trimmed }
-            .last { !$0.isEmpty }
+    /// Убирает всё, из-за чего новый 3proxy не займёт порт, и проверяет, что порт свободен.
+    private func prepareForStart(profile: ProxyProfile, log: ProgramLog) async throws {
+        // Дочерний процесс прошлой попытки останавливаем сами — иначе его снимет
+        // `killOrphans`, и опрос увидит смерть от SIGTERM как сбой.
+        if runMode == .foreground { stopChild() }
+
+        // Режим переключили с LaunchAgent, а агент остался: launchd поднимает его при входе
+        // и перезапускает (KeepAlive) после каждого `kill`. Он держит тот же порт, и
+        // дочерний процесс жив, но порт ему не достаётся.
+        if runMode == .foreground,
+           FileManager.default.fileExists(atPath: paths.launchAgentPlist(for: profile).path(percentEncoded: false)) {
+            await agents.uninstall(profile: profile)
+            log.write("Снят LaunchAgent \(paths.launchAgentLabel(for: profile)) — остался от режима LaunchAgent и занимал бы тот же порт")
+        }
+
+        // Предыдущий сеанс приложения мог оставить работающий 3proxy: он держит порт и
+        // продолжает отдавать старый конфиг, а приложение о нём не знает. Тогда новый
+        // процесс не занимает порт, статус врёт, и трафик идёт по старым правилам.
+        let killed = await killOrphans(for: profile)
+        if !killed.isEmpty {
+            log.write("Остановлен оставшийся 3proxy этого профиля: pid " + killed.map(String.init).joined(separator: ", "))
+        }
+
+        let ownConfig = paths.configFile(for: profile).path(percentEncoded: false)
+        for service in profile.enabledServices {
+            guard await PortProbe.isListening(host: service.bindAddress, port: service.port) else { continue }
+            let holder = await PortProbe.holder(of: service.port)
+            // Свой агент `kickstart -k` заменит сам.
+            if runMode == .launchAgent, holder?.command.contains(ownConfig) == true { continue }
+            throw DaemonError.portBusy(service.port, holder)
+        }
+    }
+
+    private static func size(of url: URL) -> UInt64 {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))
+        return (attributes?[.size] as? NSNumber)?.uint64Value ?? 0
+    }
+
+    /// Строки, дописанные в файл после `offset`. Если файл с тех пор обрезали — весь файл.
+    nonisolated static func newLines(in url: URL, after offset: UInt64) -> [String] {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        try? handle.seek(toOffset: offset <= size ? offset : 0)
+        let data = (try? handle.readToEnd()) ?? Data()
+        return String(decoding: data).split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    /// Переводит известные сообщения 3proxy на человеческий.
+    nonisolated static func explain(_ lines: [String], profile: ProxyProfile) -> String? {
+        if lines.contains(where: { $0.localizedCaseInsensitiveContains("address already in use") }) {
+            let ports = profile.enabledServices.map { String($0.port) }.joined(separator: ", ")
+            return "порт \(ports) занят другим процессом (bind(): Address already in use)"
+        }
+        if let unknown = lines.first(where: { $0.hasPrefix("Unknown command") }) {
+            return "3proxy не понял конфиг — \(unknown)"
+        }
+        return nil
     }
 
     func stop(profile: ProxyProfile) async throws {
+        isTransitioning = true
+        defer { isTransitioning = false }
         switch runMode {
         case .launchAgent:
             try await agents.stop(profile: profile)
@@ -152,12 +262,12 @@ final class DaemonController {
             stopChild()
         }
         await killOrphans(for: profile)
+        programLog(for: profile).write("Остановлен")
         try? await Task.sleep(for: .milliseconds(250))
         await refresh(profile: profile)
     }
 
     func restart(profile: ProxyProfile, binaryPath: String, preferences: Preferences) async throws {
-        if runMode == .foreground { stopChild() }
         try await start(profile: profile, binaryPath: binaryPath, preferences: preferences)
     }
 
@@ -171,21 +281,25 @@ final class DaemonController {
     ///
     /// Matched by the config path in the command line: that is what uniquely identifies
     /// *our* daemon, as opposed to a 3proxy the user runs for their own reasons.
-    private func killOrphans(for profile: ProxyProfile) async {
+    @discardableResult
+    private func killOrphans(for profile: ProxyProfile) async -> [Int32] {
         let config = paths.configFile(for: profile).path(percentEncoded: false)
         guard case .success(let found) = await Shell.run("/usr/bin/pgrep", ["-f", config], timeout: 5),
               found.succeeded
-        else { return }
+        else { return [] }
 
         let pids = found.standardOutput
             .split(whereSeparator: \.isNewline)
             .compactMap { Int32(String($0).trimmed) }
             .filter { $0 > 0 && $0 != ProcessInfo.processInfo.processIdentifier }
-        guard !pids.isEmpty else { return }
+        guard !pids.isEmpty else { return [] }
 
         for pid in pids { kill(pid, SIGTERM) }
         try? await Task.sleep(for: .milliseconds(300))
         for pid in pids { kill(pid, SIGKILL) }
+        // Порт освобождается, когда ядро доберёт процесс, — не в момент сигнала.
+        try? await Task.sleep(for: .milliseconds(100))
+        return pids
     }
 
     // MARK: - Status
@@ -209,8 +323,12 @@ final class DaemonController {
                 next.lastExitStatus = lastExit
                 if let pid, pid > 0 {
                     next.phase = .running
+                    next.isProcessAlive = true
                 } else if let lastExit, lastExit != 0 {
-                    next.phase = .failed("код выхода \(lastExit)")
+                    // launchd пишет смерть от сигнала отрицательным числом: -15 — SIGTERM.
+                    next.phase = lastExit < 0
+                        ? Self.phase(afterExit: -lastExit, reason: .uncaughtSignal)
+                        : Self.phase(afterExit: lastExit, reason: .exit)
                 } else {
                     next.phase = .stopped
                 }
@@ -218,11 +336,12 @@ final class DaemonController {
         case .foreground:
             if let process = childProcess, process.isRunning, childProfileID == profile.id {
                 next.phase = .running
+                next.isProcessAlive = true
                 next.pid = process.processIdentifier
             } else if let process = childProcess, childProfileID == profile.id {
                 let code = process.terminationStatus
                 next.lastExitStatus = code
-                next.phase = code == 0 ? .stopped : .failed("код выхода \(code)")
+                next.phase = Self.phase(afterExit: code, reason: process.terminationReason)
             } else {
                 next.phase = .stopped
             }
@@ -243,6 +362,25 @@ final class DaemonController {
         status = next
     }
 
+    /// `terminationStatus` у убитого сигналом процесса — номер сигнала, поэтому SIGTERM
+    /// выглядел как «код выхода 15». Сам 3proxy себя не убивает: SIGTERM или SIGKILL — это
+    /// остановка снаружи, а не сбой.
+    nonisolated static func phase(afterExit code: Int32, reason: Process.TerminationReason) -> DaemonStatus.Phase {
+        switch reason {
+        case .uncaughtSignal:
+            switch code {
+            case SIGTERM, SIGKILL, SIGINT, SIGHUP: return .stopped
+            default:
+                let name = strsignal(code).map { String(cString: $0) } ?? "сигнал \(code)"
+                return .failed("упал: \(name)")
+            }
+        case .exit:
+            return code == 0 ? .stopped : .failed("код выхода \(code)")
+        @unknown default:
+            return .failed("код выхода \(code)")
+        }
+    }
+
     // MARK: - Child process mode
 
     private func startChild(profile: ProxyProfile, binaryPath: String) throws {
@@ -255,21 +393,28 @@ final class DaemonController {
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", "ulimit -n 8192 2>/dev/null; exec \"$0\" \"$1\"", binaryPath, config]
         process.currentDirectoryURL = paths.root
-        let logURL = paths.stdoutFile(for: profile)
-        if !FileManager.default.fileExists(atPath: logURL.path) {
-            FileManager.default.createFile(atPath: logURL.path, contents: Data())
-        }
-        if let handle = try? FileHandle(forWritingTo: logURL) {
-            handle.seekToEndOfFile()
+        // O_APPEND, как и у launchd: иначе после «Очистить» 3proxy пишет с прежнего
+        // смещения, и файл снова вырастает до старого размера.
+        let log = programLog(for: profile)
+        if let handle = LogFile.appendingHandle(at: log.url) {
             process.standardOutput = handle
             process.standardError = handle
         }
-        process.terminationHandler = { _ in
+        process.terminationHandler = { finished in
+            let code = finished.terminationStatus
+            let reason = finished.terminationReason
+            let pid = finished.processIdentifier
             Task { @MainActor [weak self] in
-                guard let self, self.childProfileID == profile.id else { return }
-                if self.status.phase == .running || self.status.phase == .starting {
-                    self.status.phase = .stopped
-                }
+                guard let self else { return }
+                let description = reason == .uncaughtSignal
+                    ? "сигнал \(code)" + (code == SIGTERM ? " (SIGTERM)" : code == SIGKILL ? " (SIGKILL)" : "")
+                    : "код \(code)"
+                log.write("Процесс 3proxy (pid \(pid)) завершился: \(description)")
+                // Опрос во время запуска молчит, а здесь — только про текущий процесс.
+                guard self.childProcess?.processIdentifier == pid, !self.isTransitioning else { return }
+                self.status.phase = Self.phase(afterExit: code, reason: reason)
+                self.status.isProcessAlive = false
+                self.status.listeningPorts = []
             }
         }
         do {
@@ -279,6 +424,7 @@ final class DaemonController {
         }
         childProcess = process
         childProfileID = profile.id
+        log.write("Дочерний процесс запущен: pid \(process.processIdentifier)")
     }
 
     private func stopChild() {

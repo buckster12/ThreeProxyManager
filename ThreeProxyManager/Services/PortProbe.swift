@@ -12,6 +12,44 @@ enum PortProbe {
         }
     }
 
+    /// Кто слушает порт: pid и полная командная строка.
+    struct Holder: Equatable, Sendable {
+        var pid: Int32
+        var command: String
+
+        /// `3proxy (pid 123)` — то, что можно показать человеку.
+        var summary: String {
+            let executable = command.split(separator: " ").first.map(String.init) ?? command
+            let name = (executable as NSString).lastPathComponent
+            return "\(name.isEmpty ? "неизвестный процесс" : name) (pid \(pid))"
+        }
+    }
+
+    /// Находит процесс, занявший порт. `lsof` видит только процессы этого пользователя,
+    /// поэтому для чужого (системного) слушателя ответ — nil, хотя порт занят.
+    static func holder(of port: Int) async -> Holder? {
+        guard case .success(let found) = await Shell.run(
+            "/usr/sbin/lsof", ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-Fp"], timeout: 5),
+            let pid = parseLsofPID(found.standardOutput)
+        else { return nil }
+        var command = ""
+        if case .success(let ps) = await Shell.run("/bin/ps", ["-o", "command=", "-p", String(pid)], timeout: 5) {
+            command = ps.standardOutput.trimmed
+        }
+        return Holder(pid: pid, command: command)
+    }
+
+    /// `lsof -F p` печатает `p<pid>` на строку.
+    static func parseLsofPID(_ output: String) -> Int32? {
+        output.split(whereSeparator: \.isNewline)
+            .lazy
+            .compactMap { line -> Int32? in
+                guard line.first == "p" else { return nil }
+                return Int32(line.dropFirst())
+            }
+            .first
+    }
+
     static func probe(host: String, port: Int, timeout: TimeInterval) -> Bool {
         let target = host.isEmpty || host == "*" || host == "0.0.0.0" ? "127.0.0.1" : host
         var hints = addrinfo(ai_flags: 0, ai_family: AF_UNSPEC, ai_socktype: SOCK_STREAM,

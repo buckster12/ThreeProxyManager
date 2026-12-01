@@ -39,8 +39,17 @@ final class LogTailer {
         isFollowing = false
     }
 
-    func clearScreen() {
+    /// Обрезает сам файл, а не только экран: прежняя «очистка» стирала строки в памяти, и
+    /// следующий же опрос подтягивал их из файла обратно.
+    ///
+    /// Пишущие (3proxy, launchd, приложение) держат файл с `O_APPEND`, так что новые строки
+    /// после обрезки пишутся с начала, а не с прежнего смещения.
+    func clearFile() throws {
+        guard let fileURL else { return }
+        try LogFile.truncate(fileURL)
+        lastSize = 0
         lines = []
+        errorMessage = nil
     }
 
     func reload(force: Bool = false) {

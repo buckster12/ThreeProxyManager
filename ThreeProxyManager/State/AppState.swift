@@ -201,7 +201,7 @@ final class AppState {
 
     var configURL: URL? { selectedProfile.map { paths.configFile(for: $0) } }
     var logURL: URL? { selectedProfile.map { paths.currentLogFile(for: $0) } }
-    var launchdLogURL: URL? { selectedProfile.map { paths.stdoutFile(for: $0) } }
+    var programLogURL: URL? { selectedProfile.map { paths.programLogFile(for: $0) } }
 
     // MARK: - Loading and saving
 
@@ -527,6 +527,7 @@ final class AppState {
             touchTimestamp()
             let url = try store.writeConfig(for: selectedProfile ?? profile,
                                             nameserverOverride: activeNameserverOverride)
+            controller.programLog(for: profile).write("Конфиг записан")
             if !silent {
                 notice = Notice(kind: .success, text: "Конфиг записан: \(url.path(percentEncoded: false))")
             }
@@ -583,7 +584,7 @@ final class AppState {
     }
 
     func refreshStatus() async {
-        guard let profile = selectedProfile else { return }
+        guard let profile = selectedProfile, !controller.isTransitioning else { return }
         await controller.refresh(profile: profile)
     }
 

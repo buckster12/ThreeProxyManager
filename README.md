@@ -67,8 +67,8 @@ sudo make -f Makefile.Darwin install   # кладёт бинарь в /usr/local
 | --- | --- |
 | Профили и настройки | `~/Library/Application Support/ThreeProxyManager/{profiles,preferences}.json` |
 | Сгенерированные конфиги | `~/Library/Application Support/ThreeProxyManager/configs/<профиль>.cfg` |
-| Логи 3proxy | `~/Library/Application Support/ThreeProxyManager/logs/<профиль>.log` |
-| stdout/stderr процесса | `~/Library/Application Support/ThreeProxyManager/logs/<профиль>.launchd.log` |
+| Лог подключений (3proxy) | `~/Library/Application Support/ThreeProxyManager/logs/<профиль>.log[.ГГГГ.ММ.ДД]` |
+| Журнал программы: запуск/остановка, занятый порт, stdout/stderr 3proxy | `~/Library/Application Support/ThreeProxyManager/logs/<профиль>.program.log` |
 | PID-файлы | `~/Library/Application Support/ThreeProxyManager/run/<профиль>.pid` |
 | LaunchAgent | `~/Library/LaunchAgents/dev.local.threeproxymanager.<профиль>.plist` |
 

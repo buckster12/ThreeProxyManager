@@ -55,31 +55,34 @@ struct ConfigPreviewView: View {
     }
 }
 
-/// Live view of the 3proxy log plus the launchd stdout/stderr file.
+/// Два журнала: что делала программа и что ходило через прокси.
 struct LogView: View {
     var state: AppState
 
-    @State private var source: Source = .proxy
+    /// Программа — первой: туда попадает ответ на «почему не запустилось», а лог
+    /// подключений на работающем прокси за минуты прокручивает любую ошибку за экран.
+    @State private var source: Source = .program
+    @State private var confirmingClear = false
 
     enum Source: String, CaseIterable, Identifiable {
-        case proxy
-        case launchd
+        case program
+        case connections
 
         var id: String { rawValue }
-        var title: String { self == .proxy ? "Лог 3proxy" : "Вывод процесса" }
+        var title: String { self == .program ? "Программа" : "Подключения" }
     }
 
     private var url: URL? {
-        source == .proxy ? state.logURL : state.launchdLogURL
+        source == .program ? state.programLogURL : state.logURL
     }
 
     /// The log file only appears once 3proxy has run, so an empty one is usually not a fault.
     private var emptyLogHint: String {
         switch source {
-        case .proxy:
-            "\n\n3proxy создаёт файл при первом запуске. Если прокси не стартует, смотрите «Вывод процесса» — туда попадают ошибки разбора конфига."
-        case .launchd:
-            "\n\nСюда пишутся stdout и stderr самого 3proxy. Файл появляется после первой попытки запуска."
+        case .program:
+            "\n\nСюда пишутся запуск и остановка, кто занял порт, чем завершился процесс, а также stdout и stderr самого 3proxy — ошибки разбора конфига."
+        case .connections:
+            "\n\n3proxy создаёт файл при первом запуске и пишет в него каждое подключение."
         }
     }
 
@@ -88,6 +91,14 @@ struct LogView: View {
         guard let url, let text = try? String(contentsOf: url, encoding: .utf8) else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func clearLog() {
+        do {
+            try state.tailer.clearFile()
+        } catch {
+            state.notice = .init(kind: .failure, text: "Не удалось очистить лог: \(error.localizedDescription)")
+        }
     }
 
     var body: some View {
@@ -114,9 +125,15 @@ struct LogView: View {
                 }
                 .help("Скопировать файл целиком, а не только показанный хвост")
                 Button {
-                    state.tailer.clearScreen()
+                    confirmingClear = true
                 } label: {
-                    Label("Очистить экран", systemImage: "eraser")
+                    Label("Очистить", systemImage: "eraser")
+                }
+                .help("Стереть содержимое файла — строки не вернутся при следующем обновлении")
+                .confirmationDialog("Очистить журнал «\(source.title)»?", isPresented: $confirmingClear) {
+                    Button("Очистить", role: .destructive) { clearLog() }
+                } message: {
+                    Text("Файл будет обрезан до нуля. 3proxy продолжит писать в него с начала.")
                 }
                 Button {
                     guard let url else { return }

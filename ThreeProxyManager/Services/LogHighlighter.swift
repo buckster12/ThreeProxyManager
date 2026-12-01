@@ -33,6 +33,9 @@ enum LogHighlighter {
         guard !trimmed.isEmpty else { return .neutral }
 
         if let code = errorCode(in: trimmed) {
+            // Отказ самого сервиса — `bind(): Address already in use` — 3proxy пишет строкой
+            // трафика с кодом 00000. По коду она «успешная», и зелёным тонула среди запросов.
+            if isSystemCallFailure(message(of: trimmed)) { return .error }
             // `00000` is 3proxy's way of saying the request completed.
             return code.allSatisfy { $0 == "0" } ? .ok : .error
         }
@@ -41,6 +44,25 @@ enum LogHighlighter {
         if errorWords.contains(where: lowered.contains) { return .error }
         if warningWords.contains(where: lowered.contains) { return .warning }
         return .neutral
+    }
+
+    /// Position of `%T`, the free text at the end of a traffic line.
+    private static let textField = 11
+
+    /// Текст в конце строки трафика (`%T`): запрос или сообщение сервиса. Для строки другого
+    /// вида — сама строка.
+    static func message(of line: String) -> String {
+        let trimmed = line.trimmed
+        guard errorCode(in: trimmed) != nil else { return trimmed }
+        let fields = trimmed.split(separator: " ", omittingEmptySubsequences: true)
+        guard fields.count > textField else { return trimmed }
+        return fields[textField...].joined(separator: " ")
+    }
+
+    /// `bind(): …`, `listen(): …` — так 3proxy сообщает об отказе системного вызова. В
+    /// запросе (`CONNECT host:443 HTTP/1.1`) такого не бывает.
+    private static func isSystemCallFailure(_ text: String) -> Bool {
+        text.range(of: #"^[a-z_]+\(\): "#, options: .regularExpression) != nil
     }
 
     /// The `%E` field of a traffic line, or nil when this is not one.

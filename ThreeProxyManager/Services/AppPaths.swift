@@ -111,8 +111,13 @@ struct AppPaths: Sendable {
         runDirectory.appending(path: "\(profile.slug).pid")
     }
 
-    func stdoutFile(for profile: ProxyProfile) -> URL {
-        logsDirectory.appending(path: "\(profile.slug).launchd.log")
+    /// Журнал программы: что делало приложение (запуск, остановка, кто держит порт, чем
+    /// кончился процесс) вперемешку со stdout/stderr самого 3proxy. Отдельно от лога
+    /// подключений, где эти строки тонут среди трафика.
+    ///
+    /// Все пишущие открывают файл с `O_APPEND`, поэтому его можно обрезать на ходу.
+    func programLogFile(for profile: ProxyProfile) -> URL {
+        logsDirectory.appending(path: "\(profile.slug).program.log")
     }
 
     func launchAgentLabel(for profile: ProxyProfile) -> String {

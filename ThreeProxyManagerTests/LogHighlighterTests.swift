@@ -56,3 +56,28 @@ struct LogHighlighterTests {
         #expect(LogHighlighter.severity(of: "one two three four five six") == .neutral)
     }
 }
+
+/// Отказ сервиса 3proxy пишет строкой трафика с кодом 00000 — по коду она «успешная».
+@Suite("Отказ сервиса в логе подключений")
+struct ServiceFailureLineTests {
+    let bindFailure = "2026-12-01 13:47:12 +0100 PROXY.3999 00000 - 127.0.0.1:3999 "
+        + "0.0.0.0:0 0 0 0 bind(): Address already in use"
+
+    @Test("bind() с кодом 00000 — красный, а не зелёный")
+    func bindFailureIsError() {
+        #expect(LogHighlighter.severity(of: bindFailure) == .error)
+    }
+
+    @Test("Из строки трафика достаётся только сообщение")
+    func messageIsExtracted() {
+        #expect(LogHighlighter.message(of: bindFailure) == "bind(): Address already in use")
+        #expect(LogHighlighter.message(of: "Unknown command: 'x' line 3") == "Unknown command: 'x' line 3")
+    }
+
+    @Test("Запрос со скобками в имени не считается отказом")
+    func requestIsNotSystemCall() {
+        let line = "2026-12-01 13:47:12 +0100 PROXY.3128 00000 - 127.0.0.1:5000 "
+            + "1.2.3.4:1080 10 20 1 CONNECT errors.example.com:443 HTTP/1.1"
+        #expect(LogHighlighter.severity(of: line) == .ok)
+    }
+}

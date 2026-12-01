@@ -37,8 +37,8 @@ struct LaunchAgentManager: Sendable {
             "RunAtLoad": preferences.startAtLogin,
             "KeepAlive": preferences.keepAlive,
             "ProcessType": "Interactive",
-            "StandardOutPath": paths.stdoutFile(for: profile).path(percentEncoded: false),
-            "StandardErrorPath": paths.stdoutFile(for: profile).path(percentEncoded: false),
+            "StandardOutPath": paths.programLogFile(for: profile).path(percentEncoded: false),
+            "StandardErrorPath": paths.programLogFile(for: profile).path(percentEncoded: false),
             "WorkingDirectory": paths.root.path(percentEncoded: false),
         ]
         plist["EnvironmentVariables"] = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"]
