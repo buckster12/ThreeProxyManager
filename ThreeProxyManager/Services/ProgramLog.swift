@@ -17,6 +17,11 @@ struct ProgramLog: Sendable {
         return "\(formatter.string(from: date))  \(message)\n"
     }
 
+    /// Строка, которую написало приложение, а не 3proxy.
+    static func isOwnLine(_ line: String) -> Bool {
+        line.range(of: #"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}  "#, options: .regularExpression) != nil
+    }
+
     func write(_ message: String, at date: Date = Date()) {
         guard let handle = LogFile.appendingHandle(at: url) else { return }
         defer { try? handle.close() }

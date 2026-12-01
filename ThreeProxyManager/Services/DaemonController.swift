@@ -174,9 +174,7 @@ final class DaemonController {
                                           after: paths.currentLogFile(for: profile) == trafficLog ? trafficOffset : 0)
             .filter { LogHighlighter.severity(of: $0) == .error }
             .map(LogHighlighter.message(of:))
-        let output = Self.newLines(in: log.url, after: programOffset)
-            .map(\.trimmed)
-            .filter { !$0.isEmpty && !$0.contains("ulimits are too low") }
+        let output = Self.processOutput(Self.newLines(in: log.url, after: programOffset))
         for line in trafficErrors { log.write("3proxy (лог подключений): \(line)") }
 
         if let explained = Self.explain(trafficErrors + output, profile: profile) {
@@ -238,6 +236,14 @@ final class DaemonController {
         try? handle.seek(toOffset: offset <= size ? offset : 0)
         let data = (try? handle.readToEnd()) ?? Data()
         return String(decoding: data).split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    /// Из журнала программы — только то, что напечатал сам 3proxy: свои строки приложение
+    /// пишет с меткой времени, и «Дочерний процесс запущен» причиной отказа не бывает.
+    nonisolated static func processOutput(_ lines: [String]) -> [String] {
+        lines
+            .map(\.trimmed)
+            .filter { !$0.isEmpty && !$0.contains("ulimits are too low") && !ProgramLog.isOwnLine($0) }
     }
 
     /// Переводит известные сообщения 3proxy на человеческий.
@@ -325,10 +331,9 @@ final class DaemonController {
                     next.phase = .running
                     next.isProcessAlive = true
                 } else if let lastExit, lastExit != 0 {
-                    // launchd пишет смерть от сигнала отрицательным числом: -15 — SIGTERM.
-                    next.phase = lastExit < 0
-                        ? Self.phase(afterExit: -lastExit, reason: .uncaughtSignal)
-                        : Self.phase(afterExit: lastExit, reason: .exit)
+                    // Смерть от сигнала launchd пишет не сюда, а отдельной строкой
+                    // `last terminating signal = Terminated: 15` — она остановкой и считается.
+                    next.phase = Self.phase(afterExit: lastExit, reason: .exit)
                 } else {
                     next.phase = .stopped
                 }

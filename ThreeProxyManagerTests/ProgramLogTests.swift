@@ -111,6 +111,17 @@ struct DaemonFailureTests {
         #expect(reason?.contains("занят") == true)
     }
 
+    /// Журнал общий: свои строки приложения не должны становиться «причиной» отказа.
+    @Test("В причину попадает вывод 3proxy, а не строки приложения")
+    func ownLinesAreNotReasons() {
+        let lines = [
+            ProgramLog.line("Запуск — Дочерний процесс приложения", at: Date()),
+            "error: cannot open log file",
+            ProgramLog.line("Процесс 3proxy (pid 1) завершился: код 1", at: Date()),
+        ].flatMap { $0.split(separator: "\n").map(String.init) }
+        #expect(DaemonController.processOutput(lines) == ["error: cannot open log file"])
+    }
+
     @Test("Отвергнутая директива называется прямо")
     func unknownCommandIsExplained() {
         let reason = DaemonController.explain(["Unknown command: 'logformat' line 14"],
