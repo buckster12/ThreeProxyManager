@@ -144,6 +144,13 @@ struct UpstreamsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            if let warning = localResolutionWarning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if !parents.isEmpty {
                 Text(switchHint)
                     .font(.footnote)
@@ -263,11 +270,17 @@ struct UpstreamsView: View {
             .width(min: 110, ideal: 150)
 
             TableColumn("Тип") { parent in
-                Text(parent.kind.displayName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Menu {
+                    kindButtons(for: [parent.id])
+                } label: {
+                    Text(parent.kind.displayName)
+                        .font(.caption)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Сменить тип апстрима")
             }
-            .width(min: 60, ideal: 70)
+            .width(min: 70, ideal: 80)
         }
         .tableStyle(.inset(alternatesRowBackgrounds: true))
         .contextMenu(forSelectionType: ParentProxy.ID.self) { ids in
@@ -280,6 +293,10 @@ struct UpstreamsView: View {
             Button("Проверить") {
                 for parent in parents where ids.contains(parent.id) { upstreams.check(parent) }
             }
+            Menu("Тип") {
+                kindButtons(for: ids)
+            }
+            .disabled(ids.isEmpty)
             Button("Удалить", role: .destructive) {
                 for parent in parents where ids.contains(parent.id) { remove(parent) }
             }
@@ -288,6 +305,43 @@ struct UpstreamsView: View {
                 setActive(parent)
             }
         }
+    }
+
+    @ViewBuilder
+    private func kindButtons(for ids: Set<ParentProxy.ID>) -> some View {
+        let current = Set(parents.filter { ids.contains($0.id) }.map(\.kind))
+        ForEach(ParentProxy.Kind.allCases) { kind in
+            Button {
+                setKind(kind, for: ids)
+            } label: {
+                if current == [kind] {
+                    Label(kind.displayName, systemImage: "checkmark")
+                } else {
+                    Text(kind.displayName)
+                }
+            }
+        }
+    }
+
+    /// Обычная правка профиля: как и переключение активного, вступает в силу по «Применить».
+    private func setKind(_ kind: ParentProxy.Kind, for ids: Set<ParentProxy.ID>) {
+        guard let index = serviceIndex else { return }
+        let changed = profile.services[index].setParentKind(kind, for: ids)
+        for id in changed {
+            upstreams.forget(id)
+            if let parent = profile.services[index].parents.first(where: { $0.id == id }) {
+                upstreams.check(parent)
+            }
+        }
+    }
+
+    /// Имена без «+» резолвит эта машина: запрос уходит мимо туннеля, а заглушка DNS
+    /// выключается — без неё 3proxy соединяться было бы не с чем.
+    private var localResolutionWarning: String? {
+        let local = parents.filter { !$0.kind.resolvesRemotely }
+        guard !local.isEmpty else { return nil }
+        let kinds = Set(local.map(\.kind.displayName)).sorted().joined(separator: ", ")
+        return "Тип \(kinds) резолвит имена на этой машине — DNS-запросы уходят мимо апстрима. Чтобы имена резолвил прокси, выберите тип с «+» (socks5+)."
     }
 
     /// The verdict that costs the most to discover by hand — an upstream that answers the

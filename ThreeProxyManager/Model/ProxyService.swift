@@ -63,6 +63,19 @@ struct ProxyService: Codable, Identifiable, Hashable, Sendable {
 
     func isActiveParent(_ parent: ParentProxy) -> Bool { activeParent?.id == parent.id }
 
+    /// Меняет тип уже добавленных апстримов. Адрес, логин и выбор активного не трогает.
+    /// Возвращает id тех, у кого тип действительно сменился, — их прежняя проверка больше
+    /// ничего не говорит.
+    @discardableResult
+    mutating func setParentKind(_ kind: ParentProxy.Kind, for ids: Set<UUID>) -> [UUID] {
+        var changed: [UUID] = []
+        for index in parents.indices where ids.contains(parents[index].id) && parents[index].kind != kind {
+            parents[index].kind = kind
+            changed.append(parents[index].id)
+        }
+        return changed
+    }
+
     static func makeDefault(kind: ServiceKind = .proxy) -> ProxyService {
         var service = ProxyService()
         service.kind = kind

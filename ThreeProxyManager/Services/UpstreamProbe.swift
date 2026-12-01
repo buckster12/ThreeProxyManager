@@ -54,6 +54,8 @@ struct UpstreamHealth: Sendable, Equatable {
     }
 
     var stage: Stage?
+    /// Почему апстрим не проверяется вовсе — вместо «не проверялся».
+    var uncheckableReason: String?
     /// When the running check began; the row counts seconds from here.
     var startedAt: Date?
 
@@ -68,7 +70,7 @@ struct UpstreamHealth: Sendable, Equatable {
 
     var summary: String {
         switch state {
-        case .unknown: "не проверялся"
+        case .unknown: uncheckableReason ?? "не проверялся"
         case .checking: "проверяется…"
         case .alive(let ms): isBrowserBroken ? "\(ms) мс — но не для браузера" : "\(ms) мс"
         case .failed(let reason): reason

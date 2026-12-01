@@ -145,6 +145,14 @@ final class DiagnosticsModel {
     }
 
     private func addUpstreamSteps(_ upstream: ParentProxy) async {
+        guard upstream.kind.isCheckable else {
+            add(.init(title: "Апстрим отвечает",
+                      outcome: .warning("Тип \(upstream.kind.displayName) — проверка умеет только SOCKS5"),
+                      advice: "Сквозной запрос ниже всё равно покажет, ходит ли трафик."))
+            add(.init(title: "Браузерное TLS-рукопожатие", outcome: .skipped("Апстрим не SOCKS5")))
+            add(.init(title: "Выходной IP", outcome: .skipped("Апстрим не SOCKS5")))
+            return
+        }
         let health = await UpstreamProbe.check(upstream, checksBrowser: false)
         switch health.state {
         case .alive(let ms):

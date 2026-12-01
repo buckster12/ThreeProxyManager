@@ -39,6 +39,11 @@ final class UpstreamsModel {
     func check(_ parent: ParentProxy) {
         let id = parent.id
         tasks[id]?.cancel()
+        guard parent.kind.isCheckable else {
+            tasks[id] = nil
+            health[id] = UpstreamHealth(uncheckableReason: "проверка только для SOCKS5")
+            return
+        }
         let previous = health[id]
         let started = Date()
         health[id] = UpstreamHealth(state: .checking,

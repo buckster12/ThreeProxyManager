@@ -65,6 +65,10 @@ struct ParentProxy: Codable, Identifiable, Hashable, Sendable {
         /// The `+` forms hand the host name to the upstream instead of resolving it here —
         /// 3proxy's spelling of what SOCKS clients call `socks5h`.
         var resolvesRemotely: Bool { rawValue.hasSuffix("+") }
+
+        /// Проверка апстрима говорит только на SOCKS5. Апстрим другого типа она признала бы
+        /// мёртвым — «это не SOCKS5», — и «Удалить мёртвые» снесла бы рабочий прокси.
+        var isCheckable: Bool { self == .socks5 || self == .socks5Plus }
     }
 
     var id: UUID = UUID()
